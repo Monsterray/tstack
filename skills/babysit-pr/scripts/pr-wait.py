@@ -72,7 +72,11 @@ from typing import Any, NoReturn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_lib"))
 
-import forge as forge_lib  # noqa: E402
+try:
+    import forge as forge_lib  # noqa: E402
+except ImportError:
+    print("pr-wait: cannot import forge.py. Install skills/_lib next to the skill folders.", file=sys.stderr)
+    sys.exit(2)
 
 GATING_BOTS = ("greptile", "macroscope")
 ADVISORY_BOTS = ("coderabbit",)

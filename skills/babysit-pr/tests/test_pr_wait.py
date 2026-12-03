@@ -280,6 +280,17 @@ class ShimTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertIn("pr-wait: missing PR number", proc.stdout)
 
+    def test_missing_forge_library_exits_2_with_a_one_line_message(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as lone:
+            copy = Path(lone) / "skills" / "babysit-pr" / "scripts"
+            copy.mkdir(parents=True)
+            (copy / "pr-wait.py").write_bytes((SCRIPTS / "pr-wait.py").read_bytes())
+            proc = subprocess.run([sys.executable, str(copy / "pr-wait.py"), "1"], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, "")
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1)
+        self.assertIn("skills/_lib", proc.stderr)
+
     def test_help_names_the_forge_flag(self) -> None:
         proc = subprocess.run([sys.executable, str(SCRIPTS / "pr-wait.py"), "--help"], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0)

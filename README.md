@@ -34,10 +34,17 @@ cp -R tstack/skills/* ~/.claude/skills/   # Claude Code
 cp -R tstack/skills/* ~/.codex/skills/    # Codex
 ```
 
+Copy `skills/_lib` too, as a sibling of the skill folders, like the commands
+above do. `babysit-pr` imports its GitHub and GitLab code from `_lib/forge.py`
+and stops with an error if it can't find it. If you copy skills one at a time,
+copy `_lib` along with them.
+
 ## Requirements
 
-- An authenticated [GitHub CLI](https://cli.github.com) (`gh`).
-- `python3` for `babysit-pr`'s `pr-wait` script.
+- An authenticated [GitHub CLI](https://cli.github.com) (`gh`), or
+  [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`) for GitLab.
+- `python3` for `babysit-pr`'s `pr-wait` script (on Windows, `python pr-wait.py`).
+- `skills/_lib` installed next to the skill folders.
 - `council` and `sol-loop` need subagents on other providers' models. T3 Code
   does this with `delegate_task`. Otherwise you need a harness that can run
   those models.
