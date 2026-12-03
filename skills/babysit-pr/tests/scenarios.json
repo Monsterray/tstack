@@ -1,0 +1,279 @@
+[
+  {
+    "name": "green_with_behind_count",
+    "compare": {"behind_by": 3},
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets", "--until", "green"],
+      "polls": [
+        {"checks": [{"name": "build", "bucket": "pending", "link": "https://ci.example.com/1"}, {"name": "test", "bucket": "pending", "link": "https://ci.example.com/2"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}, {"name": "test", "bucket": "pending", "link": "https://ci.example.com/2"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}, {"name": "test", "bucket": "pass", "link": "https://ci.example.com/2"}]}
+      ]
+    }]
+  },
+  {
+    "name": "ready_waits_for_review_bot",
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets"],
+      "polls": [
+        {"checks": [{"name": "build", "bucket": "pending", "link": "https://ci.example.com/1"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}],
+         "comments": [{"id": 21, "author": "greptile-apps", "bot": true, "body": "<h3>Greptile Summary</h3>\nLooks fine.\n\n**Confidence score: 5/5**\n\nLast reviewed commit: a1b2c3d"}]}
+      ]
+    }]
+  },
+  {
+    "name": "ready_blocked_by_threads",
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets"],
+      "polls": [
+        {"checks": [{"name": "build", "bucket": "pending", "link": "https://ci.example.com/1"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}],
+         "comments": [{"id": 31, "author": "macroscope-app", "bot": true, "body": "Macroscope reviewed a1b2c3d. No issues."}],
+         "threads": [{"path": "src/cache.py", "line": 27, "comments": [{"id": 32, "author": "bob", "body": "This key ignores the locale."}]}]}
+      ]
+    }]
+  },
+  {
+    "name": "ready_blocked_by_behind",
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets"],
+      "polls": [
+        {"checks": [{"name": "build", "bucket": "pending", "link": "https://ci.example.com/1"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}], "merge_state": "BEHIND",
+         "comments": [{"id": 41, "author": "greptile-apps", "bot": true, "body": "Reviewed a1b2c3d."}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}], "merge_state": "BEHIND",
+         "comments": [{"id": 41, "author": "greptile-apps", "bot": true, "body": "Reviewed a1b2c3d."}]}
+      ]
+    }]
+  },
+  {
+    "name": "conflict_stops_the_wait",
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets", "--until", "green"],
+      "polls": [
+        {"checks": [{"name": "build", "bucket": "pending", "link": "https://ci.example.com/1"}]},
+        {"checks": [{"name": "build", "bucket": "pending", "link": "https://ci.example.com/1"}], "merge_state": "DIRTY"}
+      ]
+    }]
+  },
+  {
+    "name": "failed_check_without_required_set",
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets", "--until", "green"],
+      "polls": [
+        {"checks": [{"name": "build", "bucket": "pending", "link": "https://ci.example.com/1"}]},
+        {"checks": [{"name": "build", "bucket": "fail", "link": "https://ci.example.com/1"}]}
+      ]
+    }]
+  },
+  {
+    "name": "merged",
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets"],
+      "polls": [{}, {"state": "merged"}]
+    }]
+  },
+  {
+    "name": "closed",
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets"],
+      "polls": [{}, {"state": "closed"}]
+    }]
+  },
+  {
+    "name": "any_change_comment",
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets", "--until", "any-change"],
+      "polls": [
+        {},
+        {"comments": [{"id": 51, "author": "bob", "body": "Could   you\nadd a test? <b>Please</b> &amp; thanks. This line is long enough that the snippet has to cut it off somewhere around one hundred characters."}]}
+      ]
+    }]
+  },
+  {
+    "name": "people_and_threads_are_events",
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets", "--until", "any-change"],
+      "polls": [
+        {},
+        {"comments": [
+           {"id": 61, "author": "octo-dev", "body": "my own comment"},
+           {"id": 62, "author": "alice", "body": "the author's comment"},
+           {"id": 63, "author": "vercel", "bot": true, "body": "Deployed to preview."}
+         ],
+         "threads": [{"path": "src/cache.py", "line": 27, "comments": [
+           {"id": 64, "author": "bob", "body": "This key ignores the locale."},
+           {"id": 65, "author": "alice", "body": "Fixed."},
+           {"id": 66, "author": "bob", "body": "Thanks."}
+         ]}, {"path": "README.md", "comments": [{"id": 67, "author": "carol", "body": "Typo."}]}]}
+      ]
+    }]
+  },
+  {
+    "name": "base_moved_under_the_pr",
+    "pr_files": ["src/a.py", "README.md"],
+    "compare": {"files": ["src/a.py", "other.txt"]},
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets", "--until", "any-change"],
+      "polls": [{}, {"base_oid": "bbbbbbb1aaaaaaaabbbbbbbbccccccccdddddddd"}]
+    }]
+  },
+  {
+    "name": "base_moved_elsewhere_is_quiet",
+    "pr_files": ["src/a.py"],
+    "compare": {"files": ["other.txt"]},
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets", "--until", "green"],
+      "polls": [
+        {"checks": [{"name": "build", "bucket": "pending", "link": "https://ci.example.com/1"}]},
+        {"base_oid": "bbbbbbb1aaaaaaaabbbbbbbbccccccccdddddddd", "checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}]},
+        {"base_oid": "bbbbbbb1aaaaaaaabbbbbbbbccccccccdddddddd", "checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}]}
+      ]
+    }]
+  },
+  {
+    "name": "review_bot_summary_changes",
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets", "--until", "any-change"],
+      "polls": [
+        {"comments": [{"id": 71, "author": "greptile-apps", "bot": true, "body": "Reviewed a1b2c3d.\n**Confidence score: 3/5**"}]},
+        {"comments": [{"id": 71, "author": "greptile-apps", "bot": true, "body": "Reviewed a1b2c3d.\n**Confidence score: 3/5**"}]},
+        {"comments": [{"id": 71, "author": "greptile-apps", "bot": true, "body": "Reviewed a1b2c3d.\n**Confidence score: 5/5**"}]}
+      ]
+    }]
+  },
+  {
+    "name": "restart_reports_what_arrived_meanwhile",
+    "runs": [
+      {
+        "args": ["7", "--repo", "acme/widgets", "--until", "any-change"],
+        "polls": [{}, {"comments": [{"id": 81, "author": "bob", "body": "first"}]}]
+      },
+      {
+        "args": ["7", "--repo", "acme/widgets", "--until", "any-change"],
+        "polls": [{"comments": [{"id": 81, "author": "bob", "body": "first"}, {"id": 82, "author": "bob", "body": "second"}]}]
+      }
+    ]
+  },
+  {
+    "name": "unreachable_after_ten_polls",
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets"],
+      "polls": [{"error": "HTTP 502 Bad Gateway"}]
+    }]
+  },
+  {
+    "name": "fatal_error_stops_at_once",
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets"],
+      "polls": [{"error": "HTTP 401: Bad credentials"}]
+    }]
+  },
+  {
+    "name": "repo_from_the_checkout",
+    "runs": [{
+      "args": ["7", "--until", "any-change"],
+      "polls": [{}, {"comments": [{"id": 91, "author": "bob", "body": "hello"}]}]
+    }]
+  },
+  {
+    "name": "unknown_pr",
+    "missing": "could not find that pull request (HTTP 404)",
+    "runs": [{"args": ["7", "--repo", "acme/widgets"], "polls": [{}]}]
+  },
+  {
+    "name": "missing_number",
+    "runs": [{"args": [], "polls": [{}]}, {"args": [""], "polls": [{}]}]
+  },
+  {
+    "name": "bad_number",
+    "runs": [{"args": ["abc"], "polls": [{}]}, {"args": ["0"], "polls": [{}]}]
+  },
+  {
+    "name": "bad_repo",
+    "runs": [{"args": ["7", "--repo", "nonsense"], "polls": [{}]}]
+  },
+  {
+    "name": "required_check_failed",
+    "forges": ["github"],
+    "required": ["build", "test"],
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets"],
+      "polls": [
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}, {"name": "test", "bucket": "pending", "link": "https://ci.example.com/2"}, {"name": "docs", "bucket": "fail", "link": "https://ci.example.com/3"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}, {"name": "test", "bucket": "fail", "link": "https://ci.example.com/2"}, {"name": "docs", "bucket": "fail", "link": "https://ci.example.com/3"}]}
+      ]
+    }]
+  },
+  {
+    "name": "required_check_not_started_counts_as_pending",
+    "forges": ["github"],
+    "required": ["build", "test"],
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets", "--until", "green"],
+      "polls": [
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}, {"name": "test", "bucket": "pass", "link": "https://ci.example.com/2"}, {"name": "docs", "bucket": "fail", "link": "https://ci.example.com/3"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}, {"name": "test", "bucket": "pass", "link": "https://ci.example.com/2"}, {"name": "docs", "bucket": "fail", "link": "https://ci.example.com/3"}]}
+      ]
+    }]
+  },
+  {
+    "name": "reviews_are_events",
+    "forges": ["github"],
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets", "--until", "any-change"],
+      "polls": [
+        {},
+        {"reviews": [
+           {"id": 101, "author": "bob", "state": "CHANGES_REQUESTED", "body": "The cache never expires."},
+           {"id": 102, "author": "bob", "state": "COMMENTED", "body": ""},
+           {"id": 103, "author": "ci-helper", "bot": true, "state": "COMMENTED", "body": "bot review"},
+           {"id": 104, "author": "carol", "state": "APPROVED", "body": ""}
+         ]}
+      ]
+    }]
+  },
+  {
+    "name": "review_bot_done_by_review_on_head",
+    "forges": ["github"],
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets"],
+      "polls": [
+        {"checks": [{"name": "build", "bucket": "pending", "link": "https://ci.example.com/1"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}],
+         "reviews": [{"id": 111, "author": "greptile-apps", "bot": true, "state": "COMMENTED", "body": ""}]}
+      ]
+    }]
+  },
+  {
+    "name": "advisory_bot_is_reported_not_waited_on",
+    "forges": ["github"],
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets", "--until", "green"],
+      "polls": [
+        {"checks": [{"name": "build", "bucket": "pending", "link": "https://ci.example.com/1"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}, {"name": "CodeRabbit", "bucket": "pending", "link": "https://coderabbit.ai", "description": "Review in progress"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}, {"name": "CodeRabbit", "bucket": "pending", "link": "https://coderabbit.ai", "description": "Review in progress"}]}
+      ]
+    }]
+  },
+  {
+    "name": "review_bot_check_decides_done",
+    "forges": ["github"],
+    "runs": [{
+      "args": ["7", "--repo", "acme/widgets"],
+      "polls": [
+        {"checks": [{"name": "build", "bucket": "pending", "link": "https://ci.example.com/1"}, {"name": "Macroscope - Correctness Check", "bucket": "pending", "link": "https://app.macroscope.com/1"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}, {"name": "Macroscope - Correctness Check", "bucket": "pass", "link": "https://app.macroscope.com/1"}]},
+        {"checks": [{"name": "build", "bucket": "pass", "link": "https://ci.example.com/1"}, {"name": "Macroscope - Correctness Check", "bucket": "pass", "link": "https://app.macroscope.com/1"}]}
+      ]
+    }]
+  }
+]

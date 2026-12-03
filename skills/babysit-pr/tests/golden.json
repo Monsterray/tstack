@@ -1,0 +1,246 @@
+{
+  "green_with_behind_count": [
+    {
+      "stdout": [
+        "#7 green on a1b2c3d: 2 pass; no Greptile or Macroscope yet; 0 unresolved threads; merge state CLEAN; 3 commits behind main"
+      ],
+      "code": 0
+    }
+  ],
+  "ready_waits_for_review_bot": [
+    {
+      "stdout": [
+        "#7 checks finished on a1b2c3d: 1 pass; no Greptile or Macroscope yet; 0 unresolved threads; merge state CLEAN",
+        "#7 greptile finished on a1b2c3d: Confidence score: 5/5",
+        "#7 ready on a1b2c3d: 1 pass; greptile done; 0 unresolved threads; merge state CLEAN; 0 commits behind main"
+      ],
+      "code": 0
+    }
+  ],
+  "ready_blocked_by_threads": [
+    {
+      "stdout": [
+        "#7 new thread from bob on src/cache.py:27: This key ignores the locale. https://github.com/acme/widgets/pull/7#prrc-32",
+        "#7 macroscope finished on a1b2c3d",
+        "#7 blocked by 1 unresolved threads on a1b2c3d: https://github.com/acme/widgets/pull/7#prrc-32"
+      ],
+      "code": 1
+    }
+  ],
+  "ready_blocked_by_behind": [
+    {
+      "stdout": [
+        "#7 greptile finished on a1b2c3d",
+        "#7 merge state is BEHIND: update the branch from main before merging"
+      ],
+      "code": 1
+    }
+  ],
+  "conflict_stops_the_wait": [
+    {
+      "stdout": [
+        "#7 merge state is DIRTY: the branch conflicts with main, rebase it"
+      ],
+      "code": 1
+    }
+  ],
+  "failed_check_without_required_set": [
+    {
+      "stdout": [
+        "#7 check failed: build https://ci.example.com/1"
+      ],
+      "code": 1
+    }
+  ],
+  "merged": [
+    {
+      "stdout": [
+        "#7 merged: https://github.com/acme/widgets/pull/7"
+      ],
+      "code": 0
+    }
+  ],
+  "closed": [
+    {
+      "stdout": [
+        "#7 closed without merging: https://github.com/acme/widgets/pull/7"
+      ],
+      "code": 1
+    }
+  ],
+  "any_change_comment": [
+    {
+      "stdout": [
+        "#7 comment from bob: Could you add a test? Please & thanks. This line is long enough that the snippet has to cut it of... https://github.com/acme/widgets/pull/7#ic-51"
+      ],
+      "code": 0
+    }
+  ],
+  "people_and_threads_are_events": [
+    {
+      "stdout": [
+        "#7 new thread from bob on src/cache.py:27: This key ignores the locale. https://github.com/acme/widgets/pull/7#prrc-64",
+        "#7 thread reply from bob on src/cache.py:27: Thanks. https://github.com/acme/widgets/pull/7#prrc-66",
+        "#7 new thread from carol on README.md: Typo. https://github.com/acme/widgets/pull/7#prrc-67"
+      ],
+      "code": 0
+    }
+  ],
+  "base_moved_under_the_pr": [
+    {
+      "stdout": [
+        "#7 main moved to bbbbbbb and touches files in this PR: src/a.py"
+      ],
+      "code": 0
+    }
+  ],
+  "base_moved_elsewhere_is_quiet": [
+    {
+      "stdout": [
+        "#7 green on a1b2c3d: 1 pass; no Greptile or Macroscope yet; 0 unresolved threads; merge state CLEAN; 0 commits behind main"
+      ],
+      "code": 0
+    }
+  ],
+  "review_bot_summary_changes": [
+    {
+      "stdout": [
+        "#7 greptile summary changed on a1b2c3d: Confidence score: 5/5 https://github.com/acme/widgets/pull/7#ic-71"
+      ],
+      "code": 0
+    }
+  ],
+  "restart_reports_what_arrived_meanwhile": [
+    {
+      "stdout": [
+        "#7 comment from bob: first https://github.com/acme/widgets/pull/7#ic-81"
+      ],
+      "code": 0
+    },
+    {
+      "stdout": [
+        "#7 comment from bob: second https://github.com/acme/widgets/pull/7#ic-82"
+      ],
+      "code": 0
+    }
+  ],
+  "unreachable_after_ten_polls": [
+    {
+      "stdout": [
+        "#7 pr-wait stopped: GitHub unreachable for 10 polls: HTTP 502 Bad Gateway"
+      ],
+      "code": 1
+    }
+  ],
+  "fatal_error_stops_at_once": [
+    {
+      "stdout": [
+        "#7 pr-wait stopped: HTTP 401: Bad credentials"
+      ],
+      "code": 1
+    }
+  ],
+  "repo_from_the_checkout": [
+    {
+      "stdout": [
+        "#7 comment from bob: hello https://github.com/acme/widgets/pull/7#ic-91"
+      ],
+      "code": 0
+    }
+  ],
+  "unknown_pr": [
+    {
+      "stdout": [
+        "pr-wait: cannot read acme/widgets#7: could not find that pull request (HTTP 404)"
+      ],
+      "code": 2
+    }
+  ],
+  "missing_number": [
+    {
+      "stdout": [
+        "pr-wait: missing PR number. Did a variable expand to nothing? Usage: pr-wait <pr> [--repo owner/name]"
+      ],
+      "code": 2
+    },
+    {
+      "stdout": [
+        "pr-wait: missing PR number. Did a variable expand to nothing? Usage: pr-wait <pr> [--repo owner/name]"
+      ],
+      "code": 2
+    }
+  ],
+  "bad_number": [
+    {
+      "stdout": [
+        "pr-wait: 'abc' is not a PR number or PR URL"
+      ],
+      "code": 2
+    },
+    {
+      "stdout": [
+        "pr-wait: '0' is not a valid PR number"
+      ],
+      "code": 2
+    }
+  ],
+  "bad_repo": [
+    {
+      "stdout": [
+        "pr-wait: 'nonsense' is not owner/name"
+      ],
+      "code": 2
+    }
+  ],
+  "required_check_failed": [
+    {
+      "stdout": [
+        "#7 required check failed: test https://ci.example.com/2"
+      ],
+      "code": 1
+    }
+  ],
+  "required_check_not_started_counts_as_pending": [
+    {
+      "stdout": [
+        "#7 green on a1b2c3d: 1 fail, 2 pass (docs); required 2/2 green; no Greptile or Macroscope yet; 0 unresolved threads; merge state CLEAN; 0 commits behind main"
+      ],
+      "code": 0
+    }
+  ],
+  "reviews_are_events": [
+    {
+      "stdout": [
+        "#7 review from bob (changes requested): The cache never expires. https://github.com/acme/widgets/pull/7#prr-101",
+        "#7 review from carol (approved):  https://github.com/acme/widgets/pull/7#prr-104"
+      ],
+      "code": 0
+    }
+  ],
+  "review_bot_done_by_review_on_head": [
+    {
+      "stdout": [
+        "#7 greptile finished on a1b2c3d",
+        "#7 ready on a1b2c3d: 1 pass; greptile done; 0 unresolved threads; merge state CLEAN; 0 commits behind main"
+      ],
+      "code": 0
+    }
+  ],
+  "advisory_bot_is_reported_not_waited_on": [
+    {
+      "stdout": [
+        "#7 green on a1b2c3d: 1 pass; coderabbit Review in progress (advisory); 0 unresolved threads; merge state CLEAN; 0 commits behind main"
+      ],
+      "code": 0
+    }
+  ],
+  "review_bot_check_decides_done": [
+    {
+      "stdout": [
+        "#7 macroscope finished on a1b2c3d",
+        "#7 ready on a1b2c3d: 2 pass; macroscope done; 0 unresolved threads; merge state CLEAN; 0 commits behind main"
+      ],
+      "code": 0
+    }
+  ]
+}
