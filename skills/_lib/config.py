@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""config: read the tstack settings file.
+
+  config.py get KEY      print one value as JSON (dotted key, e.g. council.members)
+  config.py show         print the merged settings and the files that were read
+
+Both take [--path DIR], the checkout whose .tstack.toml applies (default: .).
+
+Files, later ones override earlier ones key by key (tables merge one level deep):
+  1. $XDG_CONFIG_HOME/tstack/config.toml, or ~/.config/tstack/config.toml
+     (Windows: %APPDATA%\\tstack\\config.toml)
+  2. .tstack.toml at the root of the repo that --path is in
+
+Keys (a missing key means the default, which is upstream's behavior):
+  merge        never | ask | when-gate-passes     default ask
+  force_push   text                               default own-branch-with-lease
+  issues       text                               default fixes-trailer
+  [council]    members = [model, ...]
+  [reviewer]   model = model
+  [routes]     model = t3 | codex | claude-subagent
+
+A bad value prints a message that names the file and the key, and exits 2.
+Reading TOML needs Python 3.11+ (tomllib). On 3.10 a config file is skipped with
+a warning on stderr and the defaults are used. Stdlib only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Sequence
+
+try:
+    import tomllib
+except ImportError:  # Python 3.10
+    tomllib = None  # type: ignore[assignment]
+
+DEFAULTS: dict[str, Any] = {
+    "merge": "ask",
+    "force_push": "own-branch-with-lease",
+    "issues": "fixes-trailer",
+    "council": {"members": ["claude-opus", "gpt-sol", "gemini-pro"]},
+    "reviewer": {"model": "gpt-sol"},
+    "routes": {},
+}
+MERGE = ("never", "ask", "when-gate-passes")
+ROUTES = ("t3", "codex", "claude-subagent")
+
+
+class ConfigError(Exception):
+    pass
+
+
+def user_file() -> Path:
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "tstack" / "config.toml"
+
+
+def repo_file(path: str) -> Path | None:
+    try:
+        top = subprocess.run(
+            ["git", "-C", path, "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return Path(top) / ".tstack.toml" if top else None
+
+
+def is_text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def validate(data: dict[str, Any], source: Path) -> None:
+    def bad(key: str, why: str) -> ConfigError:
+        return ConfigError(f"{source}: {key}: {why}")
+
+    for key, value in data.items():
+        if key == "merge":
+            if value not in MERGE:
+                raise bad(key, f"{value!r} is not one of {', '.join(MERGE)}")
+        elif key in ("force_push", "issues"):
+            if not is_text(value):
+                raise bad(key, "must be a non-empty string")
+        elif key == "council":
+            if not isinstance(value, dict):
+                raise bad(key, "must be a table")
+            members = value.get("members", [])
+            if not isinstance(members, list) or not members or not all(is_text(m) for m in members):
+                raise bad("council.members", "must be a non-empty list of model names")
+        elif key == "reviewer":
+            if not isinstance(value, dict):
+                raise bad(key, "must be a table")
+            if "model" in value and not is_text(value["model"]):
+                raise bad("reviewer.model", "must be a non-empty string")
+        elif key == "routes":
+            if not isinstance(value, dict):
+                raise bad(key, "must be a table")
+            for model, route in value.items():
+                if route not in ROUTES:
+                    raise bad(f"routes.{model}", f"{route!r} is not one of {', '.join(ROUTES)}")
+        else:
+            print(f"config: {source}: unknown key {key!r} ignored", file=sys.stderr)
+
+
+def merge_into(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in base.items()}
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key].update(value)
+        else:
+            out[key] = value
+    return out
+
+
+def load(path: str = ".") -> tuple[dict[str, Any], list[str]]:
+    """Return (merged settings, files read). Raises ConfigError on a bad file."""
+    merged = merge_into(DEFAULTS, {})
+    read: list[str] = []
+    for file in (user_file(), repo_file(path)):
+        if file is None or not file.is_file():
+            continue
+        if tomllib is None:
+            print(f"config: {file} skipped, reading TOML needs Python 3.11+; using defaults",
+                  file=sys.stderr)
+            continue
+        try:
+            with open(file, "rb") as handle:
+                data = tomllib.load(handle)
+        except tomllib.TOMLDecodeError as error:
+            raise ConfigError(f"{file}: {error}") from None
+        except OSError as error:
+            raise ConfigError(f"{file}: {error.strerror or error}") from None
+        validate(data, file)
+        merged = merge_into(merged, data)
+        read.append(str(file))
+    return merged, read
+
+
+def lookup(settings: dict[str, Any], key: str) -> Any:
+    value: Any = settings
+    for part in key.split("."):
+        if not isinstance(value, dict) or part not in value:
+            raise KeyError(key)
+        value = value[part]
+    return value
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--path", default=".", help="checkout whose .tstack.toml applies (default: .)")
+    parser = argparse.ArgumentParser(prog="config.py", description="Read the tstack settings.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    get = sub.add_parser("get", parents=[common], help="print one value as JSON")
+    get.add_argument("key", help="dotted key, e.g. merge or council.members")
+    sub.add_parser("show", parents=[common], help="print the merged settings and the files read")
+    args = parser.parse_args(argv)
+    try:
+        settings, read = load(args.path)
+    except ConfigError as error:
+        print(f"config: {error}", file=sys.stderr)
+        return 2
+    if args.command == "show":
+        print(json.dumps({"settings": settings, "files": read}, indent=2))
+        return 0
+    try:
+        print(json.dumps(lookup(settings, args.key)))
+    except KeyError:
+        print(f"config: no such key: {args.key}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
