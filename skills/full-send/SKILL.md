@@ -27,8 +27,8 @@ The user grants you permission to:
 Read the merge policy first: `python3 <skill-dir>/../_lib/config.py get merge`
 (a repo's `.tstack.toml` can only make it stricter). If it prints `"never"`,
 the user does not let agents merge, so act as `full-stop`: read
-[full-stop](../full-stop/SKILL.md) and follow it. Any other value, including
-the default `"ask"`, leaves the grant above as it is.
+[full-stop](../full-stop/SKILL.md) and follow it. If it prints `"ask"` (the
+default), the grant above stands.
 
 ## Testing permission
 

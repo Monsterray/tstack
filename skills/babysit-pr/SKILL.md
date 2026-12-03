@@ -12,8 +12,8 @@ right.
 pipeline jobs. Read a PR with `python3 <skill-dir>/../_lib/forge.py view <pr>`,
 where `<skill-dir>` is the directory of this SKILL.md (use the absolute path).
 On Windows, write `python` (or `py -3`) for `python3`. It works on GitHub and
-GitLab. Add `--repo [HOST/]owner/name` when the
-checkout does not say which repo, for example `gitlab.example.com/group/project`.
+GitLab. Add `--repo [HOST/]owner/name` when the checkout does not say which
+repo, for example `gitlab.example.com/group/project`.
 
 ## Waiting
 

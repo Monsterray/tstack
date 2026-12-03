@@ -106,9 +106,9 @@ review grew the diff, cut first. Do not agree just to end the loop.
 Start one only if budget remains and a blocker or should is open, behavior code
 changed, or approval does not cover the current behavior diff. Use a fresh
 `delegate_task` in T3, a fresh `codex exec`, or a follow-up to the saved native
-ID. Send the round 1 brief,
-the ledger (`fixed:` / `disagree:` / `declined:` + evidence), the same base
-diff, and the change since last round. Tell Sol: open ids and changed code only.
+ID. Send the round 1 brief, the ledger (`fixed:` / `disagree:` / `declined:` +
+evidence), the same base diff, and the change since last round. Tell Sol: open
+ids and changed code only.
 Mark each old id `resolved` or `still open: <reason>`.
 
 ## 5. Stop and ship

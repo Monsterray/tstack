@@ -7,8 +7,8 @@ Deviations: `merge_state` stays in GitHub's words (`CLEAN`, `BEHIND`, `DIRTY`,
 `BLOCKED`) with a separate `mergeability`; GitLab has no required checks, so all
 jobs count; with no `--repo`, GitLab resolves the repo from the push remote.
 M3 departures from the plan below: "PR" is kept and defined to cover MRs;
-`routes` is empty by default; a repo config can only tighten `merge`; there is
-no shared scrub command (`file-pr` and `leaving-pr-comments` give a generic text
+`routes` is empty by default; a repo config can only tighten `merge`; `merge` has two
+values, `never` and `ask`; there is no shared scrub command (`file-pr` and `leaving-pr-comments` give a generic text
 check instead, and a private scrub is a personal setting); the `force_push` and
 `issues` keys are dropped; a `gemini` CLI route is added; the local-llm route is
 left for phase 2.
@@ -106,7 +106,7 @@ only make `merge` stricter. It is read with `tomllib` (Python 3.11+). Missing
 keys mean upstream behavior.
 
 ```toml
-merge = "ask"            # never | ask | when-gate-passes
+merge = "ask"            # never | ask
 [council]
 members = ["claude-opus", "gpt-sol", "gemini-pro"]
 [reviewer]

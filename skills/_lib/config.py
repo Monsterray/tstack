@@ -12,14 +12,13 @@ Files, later ones override earlier ones key by key (tables merge one level deep)
   2. .tstack.toml at the root of the repo that --path is in
 
 Keys (a missing key means the default, which is upstream's behavior):
-  merge        never | ask | when-gate-passes     default ask
+  merge        never | ask     default ask
   [council]    members = [model, ...]
   [reviewer]   model = model
   [routes]     model = t3 | codex | claude-subagent | gemini
 
-The repo file can only make "merge" stricter (never < ask < when-gate-passes): the
-stricter of the user and repo values wins, and a repo "when-gate-passes" is ignored
-with a warning. On 3.10 (no tomllib) with any config file present, merge is "never".
+The repo file can only make "merge" stricter (never < ask): the stricter of the
+user and repo values wins, so a repo "ask" never undoes a user "never". On 3.10 (no tomllib) with any config file present, merge is "never".
 
 A bad value prints a message that names the file and the key, and exits 2.
 Reading TOML needs Python 3.11+ (tomllib); see above for 3.10. Stdlib only.
@@ -30,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -46,7 +46,8 @@ DEFAULTS: dict[str, Any] = {
     "reviewer": {"model": "gpt-sol"},
     "routes": {},
 }
-MERGE = ("never", "ask", "when-gate-passes")
+MERGE = ("never", "ask")
+MODEL_NAME = re.compile(r"[A-Za-z0-9._:/@+-]+")
 ROUTES = ("t3", "codex", "claude-subagent", "gemini")
 TABLE_KEYS = {"council": ("members",), "reviewer": ("model",)}
 
@@ -78,6 +79,11 @@ def is_text(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def is_model(value: Any) -> bool:
+    # Model names end up in shell commands, and a repo file is untrusted.
+    return isinstance(value, str) and MODEL_NAME.fullmatch(value) is not None
+
+
 def validate(data: dict[str, Any], source: Path) -> None:
     def bad(key: str, why: str) -> ConfigError:
         return ConfigError(f"{source}: {key}: {why}")
@@ -98,16 +104,22 @@ def validate(data: dict[str, Any], source: Path) -> None:
             members = value.get("members", [])
             if not isinstance(members, list) or not members or not all(is_text(m) for m in members):
                 raise bad("council.members", "must be a non-empty list of model names")
+            if not all(is_model(m) for m in members):
+                raise bad("council.members", "model names may only use letters, digits and ._:/@+-")
         elif key == "reviewer":
             if not isinstance(value, dict):
                 raise bad(key, "must be a table")
             unknown_in(key, value)
             if "model" in value and not is_text(value["model"]):
                 raise bad("reviewer.model", "must be a non-empty string")
+            if "model" in value and not is_model(value["model"]):
+                raise bad("reviewer.model", "model names may only use letters, digits and ._:/@+-")
         elif key == "routes":
             if not isinstance(value, dict):
                 raise bad(key, "must be a table")
             for model, route in value.items():
+                if not is_model(model):
+                    raise bad(f"routes.{model}", "model names may only use letters, digits and ._:/@+-")
                 if route not in ROUTES:
                     raise bad(f"routes.{model}", f"{route!r} is not one of {', '.join(ROUTES)}")
         else:
@@ -151,10 +163,7 @@ def load(path: str = ".") -> tuple[dict[str, Any], list[str]]:
         if file == repo and "merge" in data:
             data = dict(data)
             asked = data.pop("merge")
-            if asked == "when-gate-passes":
-                print(f"config: {file}: merge = 'when-gate-passes' ignored, a repo file "
-                      "cannot loosen the merge policy", file=sys.stderr)
-            elif MERGE.index(asked) < MERGE.index(merged["merge"]):
+            if MERGE.index(asked) < MERGE.index(merged["merge"]):
                 merged["merge"] = asked
         merged = merge_into(merged, data)
         read.append(str(file))

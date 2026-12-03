@@ -61,7 +61,7 @@ them. A `.tstack.toml` at a repo's root overrides it for that repo, but it can
 only make `merge` stricter. Missing keys mean the skills' defaults.
 
 ```toml
-merge = "ask"            # never | ask | when-gate-passes
+merge = "ask"            # never | ask
 [council]
 members = ["claude-opus", "gpt-sol", "gemini-pro"]
 [reviewer]

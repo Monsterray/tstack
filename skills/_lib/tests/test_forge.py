@@ -843,6 +843,18 @@ class GitLabTests(Quiet):
             cr = gitlab().view(42)
         self.assertEqual((cr["head_repo"], cr["is_cross_repo"]), (None, True))
 
+    def test_rest_view_of_a_deleted_fork_is_cross_repo(self) -> None:
+        pr = {
+            "html_url": "u", "title": "t", "user": {"login": "a"}, "state": "open",
+            "head": {"sha": "h", "ref": "r", "repo": None},
+            "base": {"ref": "main", "repo": {"full_name": "acme/widgets"}},
+        }
+        proc = subprocess.CompletedProcess([], 0, json.dumps(pr), "")
+        gh = github()
+        with mock.patch.object(gh, "api", side_effect=[proc, subprocess.CompletedProcess([], 0, '{"login": "me"}', "")]):
+            cr = gh.view_rest(7)
+        self.assertEqual((cr["head_repo"], cr["is_cross_repo"]), (None, True))
+
     def test_rate_when_the_limit_is_used_up(self) -> None:
         cli = Cli().on(glab("projects/acme%2Fwidgets", "--include"), reply(fixture("gitlab/project_headers_429.txt"), stderr="glab: 429 Too Many Requests (HTTP 429)", code=1))
         with fakes.installed(cli):
@@ -864,6 +876,25 @@ class GitLabTests(Quiet):
         with fakes.installed(Cli().on(glab("projects/acme%2Fwidgets", "--include"), reply(stderr="404 Not Found", code=1))):
             with self.assertRaises(forge.ForgeError):
                 gitlab().rate()
+
+    def test_rate_404_with_429_in_the_path_is_not_limited(self) -> None:
+        cli = Cli().on(
+            glab("projects/acme%2Fwidgets", "--include"),
+            reply("HTTP/2.0 404 Not Found\n\n", stderr="glab: 404 Not Found for projects/429 (HTTP 404)", code=1),
+        )
+        with fakes.installed(cli):
+            with self.assertRaises(forge.ForgeError):
+                gitlab().rate()
+
+    def test_rate_retries_a_502_then_succeeds(self) -> None:
+        answers = [
+            reply(stderr="glab: 502 Bad Gateway (HTTP 502)", code=1),
+            reply(fixture("gitlab/project_headers_unlimited.txt")),
+        ]
+        cli = Cli().on(glab("projects/acme%2Fwidgets", "--include"), lambda _argv, _input: answers.pop(0))
+        with fakes.installed(cli):
+            self.assertFalse(gitlab().rate()["limited"])
+        self.assertEqual(cli.count("glab"), 2)
 
     def test_rate_without_headers(self) -> None:
         cli = Cli().on(glab("projects/acme%2Fwidgets", "--include"), reply(fixture("gitlab/project_headers_unlimited.txt")))

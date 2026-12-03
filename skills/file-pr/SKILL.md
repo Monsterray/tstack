@@ -50,14 +50,14 @@ For an issue in another repo, write `owner/repo#N`.
 Before submission, scan the title, description, quotes, and attachments for
 secrets and private hostnames, and read them for other private details.
 
-Open a real PR rather than a draft so review bots run. Write the description to
-a file, then:
+Open a real PR rather than a draft so review bots run. Push the branch first.
+Write the description to a file, then:
 
 ```bash
 python3 <skill-dir>/../_lib/forge.py create --title "<title>" --body-file <file>
 ```
 
-Push the branch first. By hand this is `gh pr create` on GitHub and
+By hand this is `gh pr create` on GitHub and
 `glab mr create` on GitLab; the command above picks the forge for you. If
 `gh pr create` fails because the GraphQL rate limit is used up, open it through
 REST with

@@ -168,12 +168,21 @@ def describe(args: list[str]) -> str:
     return " ".join(words[:3])
 
 
+def is_429(proc: subprocess.CompletedProcess[str]) -> bool:
+    """True when the call got an HTTP 429: the status line of `--include` output
+    (`HTTP/2.0 429 ...`) or glab's `(HTTP 429)` on stderr, not any "429" in a path."""
+    lines = proc.stdout.lstrip().splitlines()
+    return bool(
+        (lines and re.match(r"HTTP/\S+ 429\b", lines[0])) or re.search(r"\(HTTP 429\)", proc.stderr)
+    )
+
+
 def run(
     args: list[str], allow: tuple[int, ...] = (0,), input_text: str | None = None, cwd: str | Path | None = None,
-    retry: bool = True,
+    retry: bool = True, final_429: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run gh or glab. Retries transient failures (HTTP 5xx or 429, network) with backoff
-    unless retry is False."""
+    unless retry is False. With final_429 a 429 is a final answer, not retried."""
     delay = 2
     for attempt in range(5):
         try:
@@ -183,6 +192,8 @@ def run(
         except FileNotFoundError:
             raise ToolMissing(f"{args[0]} is not installed or not on PATH")
         transient = proc.returncode != 0 and bool(TRANSIENT.search(proc.stderr))
+        if final_429 and proc.returncode != 0 and is_429(proc):
+            transient = False
         if proc.returncode in allow and (not transient or not retry):
             return proc
         lines = proc.stderr.strip().splitlines()
@@ -585,7 +596,8 @@ class GitHub(Forge):
             "author": pr["user"]["login"], "viewer": viewer, "state": state,
             "head": pr["head"]["sha"], "base": pr["base"]["ref"], "base_sha": None,
             "head_ref": pr["head"].get("ref"), "head_repo": f"{self.host}/{head_repo}" if head_repo else None,
-            "is_cross_repo": bool(head_repo and base_repo and head_repo.lower() != base_repo.lower()),
+            # a deleted fork has no head repo; GraphQL calls that cross-repo too
+            "is_cross_repo": not head_repo or bool(base_repo and head_repo.lower() != base_repo.lower()),
             "auto_merge": pr.get("auto_merge") is not None, "draft": bool(pr.get("draft")),
             "merge_state": merge_state, "mergeability": MERGEABILITY.get(merge_state, "unknown"),
             "comments": [], "reviews": [], "threads": [], "unresolved": [], "cursor": None, "partial": True,
@@ -718,6 +730,7 @@ class GitLab(Forge):
     def api(
         self, path: str, method: str = "GET", body: Json | None = None, paginate: bool = False,
         allow: tuple[int, ...] = (0,), include: bool = False, retry: bool = True,
+        final_429: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         args = ["glab", "api", "--hostname", self.host, path]
         args += ["-X", method] if method != "GET" else []
@@ -725,7 +738,8 @@ class GitLab(Forge):
         args += ["--include"] if include else []
         if body is not None:
             args += ["--input", "-", "-H", "Content-Type: application/json"]
-        return run(args, allow, json.dumps(body) if body is not None else None, retry=retry)
+        return run(args, allow, json.dumps(body) if body is not None else None,
+                   retry=retry, final_429=final_429)
 
     def get(self, path: str, paginate: bool = False) -> Any:
         if paginate:
@@ -860,15 +874,14 @@ class GitLab(Forge):
         """GitLab has no rate-limit endpoint. Its API answers with RateLimit-* headers.
         When the limit is used up the call itself gets a 429 (glab prints the headers
         and exits 1); that is reported as remaining 0, not as an error."""
-        proc = self.api(self.project, include=True, allow=(0, 1), retry=False)
+        proc = self.api(self.project, include=True, allow=(0, 1), final_429=True)
         head = proc.stdout.replace("\r\n", "\n").split("\n\n", 1)[0]
         headers = {
             key.strip().lower(): value.strip()
             for key, _, value in (line.partition(":") for line in head.splitlines())
         }
         if proc.returncode != 0:
-            first = head.splitlines()[0] if head else ""
-            if " 429" not in first and "429" not in proc.stderr:
+            if not is_429(proc):
                 lines = proc.stderr.strip().splitlines()
                 raise ForgeError(lines[-1] if lines else f"glab exited {proc.returncode}")
             retry_after = int(headers["retry-after"]) if headers.get("retry-after", "").isdigit() else None

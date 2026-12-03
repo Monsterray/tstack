@@ -150,31 +150,17 @@ class MergePolicy(ConfigCase):
         self.assertEqual(code, 0)
         return json.loads(out), err
 
-    def test_user_never_beats_repo_gate(self) -> None:
-        self.write_user('merge = "never"\n')
-        repo = self.write_repo('merge = "when-gate-passes"\n')
-        value, err = self.merge()
-        self.assertEqual(value, "never")
-        self.assertIn(repo.name, err)
-
-    def test_repo_gate_alone_becomes_ask(self) -> None:
-        repo = self.write_repo('merge = "when-gate-passes"\n')
-        value, err = self.merge()
-        self.assertEqual(value, "ask")
-        self.assertIn(repo.name, err)
+    def test_removed_value_is_invalid(self) -> None:
+        self.write_repo('merge = "when-gate-passes"\n')
+        code, out, err = self.run_cli("get", "merge")
+        self.assertEqual(code, 2)
+        self.assertIn("merge", err)
+        self.write_user('merge = "when-gate-passes"\n')
+        self.assertEqual(self.run_cli("get", "merge")[0], 2)
 
     def test_repo_never_alone(self) -> None:
         self.write_repo('merge = "never"\n')
         self.assertEqual(self.merge()[0], "never")
-
-    def test_user_gate_repo_ask_is_ask(self) -> None:
-        self.write_user('merge = "when-gate-passes"\n')
-        self.write_repo('merge = "ask"\n')
-        self.assertEqual(self.merge()[0], "ask")
-
-    def test_user_gate_alone_still_works(self) -> None:
-        self.write_user('merge = "when-gate-passes"\n')
-        self.assertEqual(self.merge()[0], "when-gate-passes")
 
     def test_repo_ask_cannot_loosen_user_never(self) -> None:
         self.write_user('merge = "never"\n')
@@ -223,6 +209,17 @@ class Validation(ConfigCase):
         self.assert_rejected('[council]\nmembers = "a"\n', "council.members")
         self.assert_rejected('[council]\nmembers = []\n', "council.members")
 
+    def test_unsafe_model_names(self) -> None:
+        for bad in ("$(id)", 'a"b;c', "a b", "`id`", "a|b"):
+            lit = json.dumps(bad)
+            self.assert_rejected(f"[council]\nmembers = [{lit}]\n", "council.members", repo=True)
+            self.assert_rejected(f"[reviewer]\nmodel = {lit}\n", "reviewer.model", repo=True)
+            self.assert_rejected(f"[routes]\n{lit} = \"codex\"\n", "routes.", repo=True)
+
+    def test_normal_model_names_ok(self) -> None:
+        self.write_user('[council]\nmembers = ["gpt-5.1", "vendor/model:7b@x+y_z"]\n')
+        self.assertEqual(self.run_cli("get", "council.members")[0], 0)
+
     def test_table_where_text_expected(self) -> None:
         self.assert_rejected('[merge]\nx = 1\n', "merge")
 
@@ -244,7 +241,7 @@ class OldPython(ConfigCase):
         self.assertIn("3.11", err)
 
     def test_both_files_one_warning_and_merge_never(self) -> None:
-        self.write_user('merge = "when-gate-passes"\n')
+        self.write_user('merge = "ask"\n')
         self.write_repo('merge = "ask"\n')
         with mock.patch.object(config, "tomllib", None):
             code, out, err = self.run_cli("get", "merge")
