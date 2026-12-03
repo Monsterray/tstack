@@ -2,14 +2,17 @@
 
 Fork of [t3dotgg/tstack](https://github.com/t3dotgg/tstack) at `11e37a7`
 (upstream remote: `upstream`). Status: M1 and M2 are done on
-`claude/forge-layer`, M3 on `claude/skill-texts`, pending review.
+`claude/forge-layer`, M3 on `claude/skill-texts` (audited). M4: the CI
+workflow is written (ubuntu, windows, macos; Python 3.10 and 3.13); it goes
+green once pushed. Both suites pass locally on Python 3.10, 3.12 and 3.14.
 Deviations: `merge_state` stays in GitHub's words (`CLEAN`, `BEHIND`, `DIRTY`,
 `BLOCKED`) with a separate `mergeability`; GitLab has no required checks, so all
 jobs count; with no `--repo`, GitLab resolves the repo from the push remote.
 M3 departures from the plan below: "PR" is kept and defined to cover MRs;
-`routes` is empty by default; a repo config can only tighten `merge`; `merge` has two
-values, `never` and `ask`; there is no shared scrub command (`file-pr` and `leaving-pr-comments` give a generic text
-check instead, and a private scrub is a personal setting); the `force_push` and
+`routes` is empty by default; a repo config can only tighten `merge`; `merge`
+has two values, `never` and `ask`; there is no shared scrub command (`file-pr`
+and `leaving-pr-comments` give a generic text check instead, and a private
+scrub is a personal setting); the `force_push` and
 `issues` keys are dropped; a `gemini` CLI route is added; the local-llm route is
 left for phase 2.
 Known gap: a bare `-R owner/name` is always sent as github.com (or `$GH_HOST`); a user
