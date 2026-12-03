@@ -1048,14 +1048,28 @@ class GitLab(Forge):
             if error.transient:
                 raise
             return []  # approvals are not available on every plan
+        entries = data.get("approved_by") or []
+        # Approvals can survive a push, and GitLab does not say which commit one covers.
+        # `approved_at` after the head commit's date means it is on the head; without
+        # either date the commit is unknown (None, never on the head).
+        committed = None
+        if any(e.get("approved_at") for e in entries):
+            try:
+                committed = when(self.get(f"{self.project}/repository/commits/{head}").get("committed_date"))
+            except ForgeError as error:
+                if error.transient:
+                    raise
         reviews = []
-        for entry in data.get("approved_by") or []:
+        for entry in entries:
             user = entry.get("user") or {}
             login = user.get("username") or "ghost"
+            at = entry.get("approved_at")
+            on_head = bool(at and committed and when(at) >= committed)
             reviews.append({
-                "id": f"approval-{user.get('id', login)}", "url": url, "body": "", "author": login,
-                "bot": bool(user.get("bot")) or bot_like(login), "created": None,
-                "state": "approved", "commit": head,
+                # A re-approval has a new time, so it is a new event.
+                "id": f"approval-{user.get('id', login)}" + (f"-{at}" if at else ""), "url": url, "body": "",
+                "author": login, "bot": bool(user.get("bot")) or bot_like(login), "created": None,
+                "state": "approved", "commit": head if on_head else None,
             })
         return reviews
 

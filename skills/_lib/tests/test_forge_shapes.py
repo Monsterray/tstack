@@ -318,9 +318,35 @@ class ApprovalTests(Quiet):
         cr, _ = self.view(json.dumps(body))
         (review,) = cr["reviews"]
         self.assertEqual((review["author"], review["state"], review["body"], review["bot"]), ("alice", "approved", "", False))
-        self.assertEqual(review["commit"], cr["head"])
+        self.assertIsNone(review["commit"])  # no approved_at: the commit is unknown
         self.assertEqual(review["url"], cr["url"])
         self.assertEqual(set(review), {"id", "url", "body", "author", "bot", "created", "state", "commit"})
+
+    def approved_at(self, at: str, committed: str | None = "2026-12-02T19:41:17.000-08:00") -> dict:
+        body = {"approved_by": [{"user": {"id": 25, "username": "alice"}, "approved_at": at}]}
+        cli = real_gitlab_cli()
+        cli.handlers.insert(0, (glab(f"{PROJECT}/merge_requests/1/approvals"), reply(json.dumps(body))))
+        answer = reply(json.dumps({"id": REAL_HEAD, "committed_date": committed})) if committed else reply(
+            stderr="glab: 404 Not Found (HTTP 404)", code=1)
+        cli.handlers.insert(0, (glab(f"{PROJECT}/repository/commits/{REAL_HEAD}"), answer))
+        with fakes.installed(cli):
+            cr = REAL.view(1)
+        return cr["reviews"][0] | {"head": cr["head"]}
+
+    def test_an_approval_after_the_head_commit_is_on_the_head(self) -> None:
+        review = self.approved_at("2026-12-03T05:00:00.000Z")
+        self.assertEqual(review["commit"], review["head"])
+        self.assertIn("2026-12-03T05:00:00.000Z", review["id"])
+
+    def test_an_approval_before_the_head_commit_is_not_on_the_head(self) -> None:
+        self.assertIsNone(self.approved_at("2026-12-01T00:00:00.000Z")["commit"])
+
+    def test_a_reapproval_is_a_new_id(self) -> None:
+        first = self.approved_at("2026-12-01T00:00:00.000Z")
+        self.assertNotEqual(first["id"], self.approved_at("2026-12-03T05:00:00.000Z")["id"])
+
+    def test_an_unreadable_head_commit_leaves_the_commit_unknown(self) -> None:
+        self.assertIsNone(self.approved_at("2026-12-03T05:00:00.000Z", committed=None)["commit"])
 
     def test_an_approval_does_not_move_the_cursor_or_count_as_a_comment(self) -> None:
         plain, _ = self.view()
