@@ -27,7 +27,8 @@ Exit codes
   0  the --until condition is met, or the PR merged
   1  the condition cannot be met without action: a required check failed, the
      branch conflicts with its base, the PR closed, `ready` is blocked by
-     unresolved threads or a BEHIND branch, or the forge stayed unreachable
+     unresolved threads or a BEHIND branch, no check appeared for 10 minutes
+     (green and ready), or the forge stayed unreachable
   2  bad arguments, unknown PR, or another pr-wait already watches this PR
 
 Events
@@ -87,6 +88,7 @@ STATUS_BOTS = ("github-actions", "vercel", "netlify", "railway", "cloudflare")
 # instead of replaying hours of comments as new events.
 STALE_STATE_SECONDS = 6 * 3600
 MAX_FAILED_POLLS = 10
+NO_CHECKS_SECONDS = 600  # a PR with no checks at all for this long has no CI
 FAILED = ("fail", "cancel")
 # On Windows the lock is a one-byte range far past the pid, so the pid stays readable.
 LOCK_OFFSET = 1 << 20
@@ -267,6 +269,7 @@ class Watcher:
         self.events = 0
         self.required: set[str] | None = None
         self.prev_snapshot: list[tuple[str, str]] | None = None
+        self.empty_since: float | None = None
         self.pr_files: dict[str, set[str]] = {}
 
     def load(self) -> Json | None:
@@ -341,6 +344,10 @@ class Watcher:
         head = pr["head"]
         checks = self.forge.checks(self.pr, head)
         short = head[:7]
+        if checks:
+            self.empty_since = None
+        elif self.empty_since is None:
+            self.empty_since = time.monotonic()
         mine = {pr["author"], pr["viewer"]}
         comments = pr["comments"]
         reviews = pr["reviews"]
@@ -484,6 +491,8 @@ class Watcher:
                 self.finish(1, [dirty_line])
             if fail_lines:
                 self.finish(1, fail_lines)
+            if not checks and self.empty_since is not None and time.monotonic() - self.empty_since >= NO_CHECKS_SECONDS:
+                self.finish(1, [f"no checks on {short} after {NO_CHECKS_SECONDS // 60} minutes: this {self.forge.word} has no CI, so --until {self.until} cannot be met"])
             if green and self.until == "green":
                 self.reported.add(checks_key)
                 self.finish(0, [f"green on {short}: {summary}{self.behind(base, base_oid, head)}"])

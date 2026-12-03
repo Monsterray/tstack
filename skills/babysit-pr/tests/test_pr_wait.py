@@ -73,6 +73,21 @@ class ScenarioTests(unittest.TestCase):
                     )
 
 
+class NoChecksTests(unittest.TestCase):
+    def test_a_pr_without_any_checks_ends_after_ten_minutes(self) -> None:
+        clock = iter(range(0, 10**6, 30))
+        for until in ("green", "ready"):
+            for kind in ("github", "gitlab"):
+                with self.subTest(until=until, forge=kind):
+                    scenario = {"name": "no_checks", "runs": [{"args": ["7", "--repo", "acme/widgets", "--until", until], "polls": [{}]}]}
+                    with mock.patch.object(pr_wait.time, "monotonic", lambda: next(clock)):
+                        (result,) = play(scenario, kind)
+                    self.assertEqual(result["code"], 1)
+                    self.assertEqual(len(result["stdout"]), 1)
+                    self.assertIn("no checks on", result["stdout"][0])
+                    self.assertIn(f"--until {until} cannot be met", result["stdout"][0])
+
+
 class StateTests(unittest.TestCase):
     def test_state_dir_windows(self) -> None:
         home = Path("home")
