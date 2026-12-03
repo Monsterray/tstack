@@ -169,6 +169,27 @@ class ExternalStatusTests(Quiet):
         with fakes.installed(real_gitlab_cli(statuses=json.dumps(statuses))):
             self.assertEqual(REAL.checks(1)["ext-check"]["bucket"], "pass")
 
+    def test_statuses_of_an_older_pipeline_are_ignored(self) -> None:
+        statuses = fixture_json("gitlab/statuses.json")
+        old = dict(statuses[1], id=800, status="failed", pipeline_id=280)
+        new = dict(statuses[1], id=905, status="success", pipeline_id=286)
+        jobs = fixture_json("gitlab/real_jobs.json")
+        jobs[0]["status"] = "success"
+        with fakes.installed(real_gitlab_cli(json.dumps(jobs), json.dumps([old, new]))):
+            checks = REAL.checks(1)
+        self.assertEqual(checks[statuses[1]["name"]]["bucket"], "pass")
+        self.assertEqual(forge.rollup(checks), "pass")
+
+    def test_the_newest_status_of_a_name_wins(self) -> None:
+        statuses = fixture_json("gitlab/statuses.json")
+        first = dict(statuses[1], id=800, status="failed", pipeline_id=286)
+        second = dict(statuses[1], id=905, status="success", pipeline_id=286)
+        jobs = fixture_json("gitlab/real_jobs.json")
+        jobs[0]["status"] = "success"
+        for rows in ([first, second], [second, first]):
+            with fakes.installed(real_gitlab_cli(json.dumps(jobs), json.dumps(rows))):
+                self.assertEqual(REAL.checks(1)[statuses[1]["name"]]["bucket"], "pass")
+
 
 class Http429Tests(unittest.TestCase):
     def proc(self, stderr: str, stdout: str = "") -> subprocess.CompletedProcess[str]:

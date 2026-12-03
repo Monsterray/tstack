@@ -48,17 +48,16 @@ A change request is a dict with these keys:
   threads        id, path, line, resolved, comments
   unresolved     the URL of the first comment of each unresolved thread
   cursor         the newest created time seen, for `view --since`
-  partial        false; true only for the GitHub REST fallback (see below)
-  behind_by      commits the head is behind the base, or null (set by `view`)
+  partial        false; true when GitHub's GraphQL limit was used up and the
+                 REST fallback read the PR without comments or threads
 
 Checks are dicts of name, bucket (pass, fail, cancel, pending, skipping), link
 and description. On GitHub they are the check runs and statuses of the head. On
 GitLab they are the jobs of the head pipeline and the external commit statuses of
 the head.
 
-`view` adds two keys: `partial` (false, except when GitHub's GraphQL limit was
-used up and the REST fallback read the PR without comments or threads) and
-`behind_by` (commits on the base branch that the head lacks; null if unknown).
+The CLI `view` command adds `behind_by` (commits on the base branch that the
+head lacks; null if unknown); Forge.view does not set it.
 GitHub's merge_state is BEHIND only when the base requires up-to-date branches,
 and GitLab's only with the fast-forward merge method, so read `behind_by`.
 """
@@ -841,8 +840,17 @@ class GitLab(Forge):
                 bucket = "pass"
             rows.append({"name": job["name"], "bucket": bucket, "link": job.get("web_url") or "", "description": job["status"]})
         # External statuses (Jenkins and other CI) are not jobs of the pipeline.
+        # The endpoint lists every pipeline on the commit: keep this pipeline's
+        # rows (and rows with no pipeline), then the newest row of each name.
         names = {r["name"] for r in rows}
+        newest_status: dict[str, Json] = {}
         for status in self.get(f"{owner}/repository/commits/{pipeline['sha']}/statuses", paginate=True):
+            if status.get("pipeline_id") not in (None, pipeline["id"]):
+                continue
+            seen = newest_status.get(status["name"])
+            if seen is None or status.get("id", 0) > seen.get("id", 0):
+                newest_status[status["name"]] = status
+        for status in newest_status.values():
             bucket = job_bucket(status["status"])
             if bucket == "fail" and status.get("allow_failure"):
                 bucket = "pass"

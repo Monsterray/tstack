@@ -69,9 +69,11 @@ unresolved threads, PR closed), and 2 on bad input.
 
 - `ready` (default): required checks green, Greptile or Macroscope reviewed the
   head, and no unresolved threads. Use this to babysit.
-- `green`: required checks only (on GitLab, every pipeline job, because GitLab
-  has no required checks). Use it when the repo has no Greptile or Macroscope.
-  On a PR with no CI it exits 1 after 10 minutes; use `any-change` there.
+- `green`: required checks only (on GitLab, every pipeline job and commit
+  status, because GitLab has no required checks). Use it when the repo has no
+  Greptile or Macroscope.
+- On a PR with no CI, `green` and `ready` exit 1 after 10 minutes; use
+  `any-change` there.
 - `any-change`: exit on the first event.
 
 In the Claude Code CLI, run it with the Monitor tool (`timeout_ms: 3600000`),
@@ -143,6 +145,10 @@ Otherwise report that the PR is ready. On GitLab, never turn on "merge when
 pipeline succeeds" or auto-merge unless you may merge. Before you call the PR
 ready, check that `forge.py view` shows `partial` false; if it is true, threads
 were not read, so wait for the rate-limit reset and view again. Right before a
-merge, run `git fetch` and check the PR again. Never merge when `behind_by` is
-above 0, when it is DIRTY, or when base commits that landed after the last
-green run touch this PR's files. Rebase, push, and wait for green again.
+merge, run `git fetch` and check the PR again. Never merge when `merge_state`
+is BEHIND or DIRTY, or when base commits that landed after the last green run
+touch this PR's files (`forge.py compare <pr>`, or the event from `pr-wait`).
+Rebase, push, and wait for green again. `behind_by` above 0 only says the base
+moved. Without branch protection, or with GitLab's merge-commit method,
+`merge_state` can stay CLEAN while the branch is behind, so check `compare`
+before merging.

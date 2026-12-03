@@ -49,7 +49,7 @@ recheck behavior changes and meaningful conflict fixes before handoff.
 
 Fetch the target branch and check the live PR's head, base, checks, reviews,
 and mergeability with `python3 <skill-dir>/../_lib/forge.py view <pr>`
-(`behind_by` above 0 means behind; null is unknown, so check again). Confirm
+(`behind_by` above 0 means the base moved: check `forge.py compare <pr>`). Confirm
 it is open, not a draft (`draft`), and not set to merge (`auto_merge`) without
 the user. If someone else merged it, report that instead.
 

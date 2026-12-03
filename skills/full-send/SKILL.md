@@ -104,11 +104,14 @@ Full confidence means all of these are true on the latest commit:
   mergeable.
 
 Read the gate from `python3 <skill-dir>/../_lib/forge.py view <pr>`:
-`mergeability` is `clean`, `behind_by` is 0 (above 0 means behind, null is
-unknown, so check again), the checks pass, and no thread is unresolved. Also
-require `partial` to be false. When it is true, the GitHub GraphQL limit is
-used up and threads were not read, so wait for the reset
+`mergeability` is `clean` (not `behind` or `conflict`), the checks pass, and no
+thread is unresolved. Also require `partial` to be false. When it is true, the
+GitHub GraphQL limit is used up and threads were not read, so wait for the reset
 (`python3 <skill-dir>/../_lib/forge.py rate`) and view again before merging.
+`behind_by` above 0 only says the base moved, and `mergeability` can stay
+`clean` while behind (no branch protection, or GitLab's merge-commit method), so
+also run `forge.py compare <pr>`: never merge when base commits that landed
+after the last green run touch this PR's files.
 
 Merge with the method the repo uses. Check the allowed methods and recent merged
 PRs, then run `gh pr merge` or `glab mr merge` with that method. If the repo
