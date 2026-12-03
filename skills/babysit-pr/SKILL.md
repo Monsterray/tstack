@@ -130,10 +130,9 @@ narrows code.
 Keep an eye on changes to `main` and rebase when needed. `pr-wait` reports when
 new base commits touch this PR's files, and when the PR becomes BEHIND or DIRTY.
 `watch_pull_request` and the desktop app monitor may report conflicts only, so
-check for BEHIND yourself before you call the PR ready: `forge.py view` shows
-`behind_by`, and a value above 0 means behind (null is unknown, so check
-again). Do not rely on `merge_state` for this: without branch protection, or
-with GitLab's merge-commit method, it stays CLEAN when the PR is behind.
+check yourself before you call the PR ready: `forge.py view` shows
+`merge_state` and `behind_by`, and `forge.py compare <pr>` lists the files that
+new base commits touched (see the merge rules below).
 If an overlapping PR makes this one obsolete, stop monitoring, report it to the
 user, and ask before closing the PR unless closure was explicitly authorized.
 
