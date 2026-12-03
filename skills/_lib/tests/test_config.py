@@ -157,7 +157,7 @@ class Validation(ConfigCase):
         self.assert_rejected('merge = "always"\n', "merge")
 
     def test_bad_route(self) -> None:
-        self.assert_rejected('[routes]\ngpt-sol = "local-llm"\n', "routes.gpt-sol")
+        self.assert_rejected('[routes]\ngpt-sol = "pigeon"\n', "routes.gpt-sol")
 
     def test_bad_route_in_repo_file(self) -> None:
         self.assert_rejected('[routes]\ngpt-sol = "pigeon"\n', "routes.gpt-sol", repo=True)
