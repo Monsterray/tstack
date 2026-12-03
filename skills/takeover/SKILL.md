@@ -9,6 +9,11 @@ Take responsibility for finishing the original goal while preserving the
 original contributors' credit. Do not defend an implementation just because
 another agent already built it.
 
+"PR" here also means a GitLab merge request (MR). Read a PR with
+`python <skill-dir>/../_lib/forge.py view <pr>`, where `<skill-dir>` is the
+directory of this SKILL.md (use the absolute path). It works on GitHub and
+GitLab.
+
 Read the source PR, branch, or thread, including review findings and the user's
 later corrections. Resolve the handoff to the actual code and current head,
 and account for uncommitted work. Treat the handoff as context, not proof.

@@ -10,6 +10,11 @@ description: >-
 Modernize the idea, not just the branch. A clean rebase does not prove that the
 PR still belongs in the product.
 
+"PR" here also means a GitLab merge request (MR). Read one with
+`python <skill-dir>/../_lib/forge.py view <pr>`, where `<skill-dir>` is the
+directory of this SKILL.md (use the absolute path). It works on GitHub and
+GitLab.
+
 ## Guardrails
 
 - Always check to make sure you have pulled latest origin for your branch, main
@@ -19,14 +24,17 @@ PR still belongs in the product.
 - Modernizing authorizes rebasing and updating the PR branch. It does not
   authorize merging, closing, changing the base branch, or expanding scope.
 - Never use an unqualified force push. Update a rebased branch with
-  `--force-with-lease` against the head SHA observed before the rebase.
+  `--force-with-lease` against the head SHA observed before the rebase. This is
+  the same on GitHub and GitLab. Rebase locally. Do not use the forge's own
+  rebase button (GitLab's MR page, GitHub's "Update branch"): it moves the head
+  without a lease and without a `git range-diff` check.
 - Do not post a PR comment unless the user asked for one. Use the
   `leaving-pr-comments` skill for every comment posted on the user's behalf.
 
 ## Establish the PR's intent
 
-Resolve the PR and record its URL, state, base, head repository and branch,
-current head SHA, author, checks, and review state. Read the title, body, linked
+Resolve the PR with `forge.py view` and record its URL, state, base, head
+repository and branch, current head SHA, author, checks, and review state. Read the title, body, linked
 issues, commits, review threads, and complete diff. State the smallest coherent
 goal the PR was trying to accomplish before judging its implementation.
 
