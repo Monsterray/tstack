@@ -68,7 +68,13 @@ members = ["claude-opus", "gpt-sol", "gemini-pro"]
 model = "gpt-sol"        # used by sol-loop
 [routes]                 # how to reach a model: t3 | codex | claude-subagent | gemini
 gpt-sol = "codex"
+[gitlab]                 # only for GitLab served under a path (or put it in $GITLAB_HOST)
+roots = ["example.com/gitlab"]
 ```
+
+For such a GitLab, tstack splits remote and MR URLs below the root; also run
+`glab config set subfolder gitlab --host example.com` so glab's own calls reach
+it. ssh remotes carry no root, so they need no entry.
 
 `python3 skills/_lib/config.py show` prints what the skills will read. Anything
 else, such as notes for your agent, still goes in your `CLAUDE.md` or

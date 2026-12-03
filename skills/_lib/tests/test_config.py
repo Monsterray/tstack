@@ -209,6 +209,15 @@ class Validation(ConfigCase):
         self.assert_rejected('[council]\nmembers = "a"\n', "council.members")
         self.assert_rejected('[council]\nmembers = []\n', "council.members")
 
+    def test_gitlab_roots(self) -> None:
+        self.assertEqual(self.run_cli("get", "gitlab.roots")[1].strip(), "[]")
+        self.write_user('[gitlab]\nroots = ["example.com/gitlab", "example.org:8443/apps/gitlab", "gitlab.example.com"]\n')
+        code, out, _ = self.run_cli("get", "gitlab.roots")
+        self.assertEqual((code, json.loads(out)[0]), (0, "example.com/gitlab"))
+        for bad in ('"example.com/gitlab"', '["https://example.com/gitlab"]', '["example.com/git lab"]', "[1]"):
+            self.assert_rejected(f"[gitlab]\nroots = {bad}\n", "gitlab.roots")
+        self.assert_rejected('gitlab = "x"\n', "gitlab")
+
     def test_unsafe_model_names(self) -> None:
         for bad in ("$(id)", 'a"b;c', "a b", "`id`", "a|b"):
             lit = json.dumps(bad)

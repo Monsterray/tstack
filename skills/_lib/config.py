@@ -16,6 +16,7 @@ Keys (a missing key means the default, which is upstream's behavior):
   [council]    members = [model, ...]
   [reviewer]   model = model
   [routes]     model = t3 | codex | claude-subagent | gemini
+  [gitlab]     roots = ["example.com/gitlab", ...]  GitLab served under a path
 
 The repo file can only make "merge" stricter (never < ask): the stricter of the
 user and repo values wins, so a repo "ask" never undoes a user "never". On 3.10 (no tomllib) with any config file present, merge is "never".
@@ -45,11 +46,13 @@ DEFAULTS: dict[str, Any] = {
     "council": {"members": ["claude-opus", "gpt-sol", "gemini-pro"]},
     "reviewer": {"model": "gpt-sol"},
     "routes": {},
+    "gitlab": {"roots": []},
 }
 MERGE = ("never", "ask")
 MODEL_NAME = re.compile(r"[A-Za-z0-9._:/@+-]+")
 ROUTES = ("t3", "codex", "claude-subagent", "gemini")
-TABLE_KEYS = {"council": ("members",), "reviewer": ("model",)}
+TABLE_KEYS = {"council": ("members",), "reviewer": ("model",), "gitlab": ("roots",)}
+ROOT = re.compile(r"[A-Za-z0-9.-]+(?::\d+)?(?:/[\w.-]+)*")
 
 
 class ConfigError(Exception):
@@ -114,6 +117,13 @@ def validate(data: dict[str, Any], source: Path) -> None:
                 raise bad("reviewer.model", "must be a non-empty string")
             if "model" in value and not is_model(value["model"]):
                 raise bad("reviewer.model", "model names may only use letters, digits and ._:/@+-")
+        elif key == "gitlab":
+            if not isinstance(value, dict):
+                raise bad(key, "must be a table")
+            unknown_in(key, value)
+            roots = value.get("roots", [])
+            if not isinstance(roots, list) or not all(isinstance(r, str) and ROOT.fullmatch(r) for r in roots):
+                raise bad("gitlab.roots", "must be a list of HOST or HOST/PATH, such as example.com/gitlab (no scheme)")
         elif key == "routes":
             if not isinstance(value, dict):
                 raise bad(key, "must be a table")

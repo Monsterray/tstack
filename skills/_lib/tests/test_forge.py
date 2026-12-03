@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
+import config as forge_config  # noqa: E402
 import fakes  # noqa: E402
 import forge  # noqa: E402
 from fakes import Cli, fixture, fixture_json, reply  # noqa: E402
@@ -158,6 +159,57 @@ class RemoteTests(unittest.TestCase):
         for raw in ("42", "https://github.com/acme/widgets", "nonsense"):
             self.assertIsNone(forge.parse_url(raw))
 
+    def test_roots_strip_the_gitlab_path_prefix(self) -> None:
+        roots = ["example.com:8443/apps/gitlab", "example.com/gitlab"]
+        self.assertEqual(
+            forge.parse_url("https://example.com/gitlab/acme/team/widgets/-/merge_requests/7", roots),
+            (forge.Repo("gitlab", "example.com", "acme/team/widgets"), 7),
+        )
+        self.assertEqual(
+            forge.parse_url("https://example.com:8443/apps/gitlab/acme/widgets/-/merge_requests/7?x=1", roots),
+            (forge.Repo("gitlab", "example.com:8443", "acme/widgets"), 7),
+        )
+        # A group that merely starts like the root, another host, no roots: unchanged.
+        for raw, roots_, slug in (
+            ("https://example.com/gitlab-team/widgets/-/merge_requests/7", roots, "gitlab-team/widgets"),
+            ("https://example.com/other/gitlab/widgets/-/merge_requests/7", roots, "other/gitlab/widgets"),
+            ("https://gitlab.example.com/gitlab/widgets/-/merge_requests/7", roots, "gitlab/widgets"),
+            ("https://example.com/gitlab/widgets/-/merge_requests/7", [], "gitlab/widgets"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(forge.parse_url(raw, roots_)[0].slug, slug)
+
+    def test_roots_strip_the_gitlab_path_prefix_of_http_remotes(self) -> None:
+        roots = ["example.com/gitlab"]
+        cases = {
+            "https://example.com/gitlab/acme/widgets.git": ("example.com", "acme/widgets"),
+            "https://user:token@Example.com/gitlab/acme/team/widgets": ("example.com", "acme/team/widgets"),
+            "https://example.com/acme/widgets.git": ("example.com", "acme/widgets"),
+            "ssh://git@example.com/gitlab/widgets.git": ("example.com", "gitlab/widgets"),  # ssh has no root
+            "git@example.com:gitlab/widgets.git": ("example.com", "gitlab/widgets"),
+        }
+        for url, expected in cases.items():
+            with self.subTest(url=url):
+                self.assertEqual(forge.split_remote(url, roots), expected)
+        self.assertEqual(forge.split_remote("https://example.com/gitlab/acme/widgets.git"), ("example.com", "gitlab/acme/widgets"))
+
+    def test_gitlab_roots_from_env_and_config(self) -> None:
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": root, "APPDATA": root}):
+            make_checkout(root)
+            self.assertEqual(forge.gitlab_roots(root, {}), [])
+            self.assertEqual(
+                forge.gitlab_roots(root, {"GITLAB_HOST": "https://Example.com/gitlab/"}), ["example.com/gitlab"]
+            )
+            self.assertEqual(forge.gitlab_roots(root, {"GITLAB_HOST": "gitlab.example.com"}), ["gitlab.example.com"])
+            if forge_config.tomllib is not None:
+                os.makedirs(os.path.join(root, "tstack"))
+                with open(os.path.join(root, "tstack", "config.toml"), "w", encoding="utf-8") as handle:
+                    handle.write('[gitlab]\nroots = ["example.org/apps/gitlab", "example.com/gitlab"]\n')
+                self.assertEqual(
+                    forge.gitlab_roots(root, {"GITLAB_HOST": "example.com/gitlab"}),
+                    ["example.org/apps/gitlab", "example.com/gitlab"],
+                )
+
 
 class DetectTests(unittest.TestCase):
     def make_repo(self, root: str, url: str) -> str:
@@ -245,6 +297,11 @@ class CleanEnv(unittest.TestCase):
 
 
 class LocateTests(CleanEnv):
+    def test_an_mr_url_under_a_gitlab_root(self) -> None:
+        with tempfile.TemporaryDirectory() as empty, mock.patch.dict(os.environ, {"GITLAB_HOST": "example.com/gitlab"}):
+            client, number = forge.locate("https://example.com/gitlab/g/sub/p/-/merge_requests/3", path=empty)
+        self.assertEqual((client.host, client.slug, number), ("example.com", "g/sub/p", 3))
+
     def test_number_uses_the_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             make_checkout(root, origin="https://github.com/acme/widgets.git")
@@ -424,6 +481,21 @@ class RepoOfTests(CleanEnv):
             for arg, (kind, host, slug) in cases.items():
                 with self.subTest(repo=arg):
                     self.assertEqual(forge.repo_of(arg, None, root, env), forge.Repo(kind, host, slug))
+
+    def test_a_gitlab_root_is_not_part_of_the_slug(self) -> None:
+        roots = ["example.com/gitlab"]
+        with tempfile.TemporaryDirectory() as root:
+            make_checkout(root, origin="https://example.com/gitlab/me/widgets.git")
+            self.assertEqual(
+                forge.repo_of(None, path=root, env={}, roots=roots), forge.Repo("gitlab", "example.com", "me/widgets")
+            )
+            self.assertEqual(
+                forge.repo_of("example.com/gitlab/g/sub/p", path=root, env={}, roots=roots),
+                forge.Repo("gitlab", "example.com", "g/sub/p"),
+            )
+            self.assertEqual(  # bare slug in a root checkout keeps the host
+                forge.repo_of("g/p", path=root, env={}, roots=roots), forge.Repo("gitlab", "example.com", "g/p")
+            )
 
     def test_the_push_remote_host_is_known(self) -> None:
         with tempfile.TemporaryDirectory() as root:

@@ -26,6 +26,12 @@ Which repo a command acts on:
                      parent repo when gh resolved it so. GitLab: the push remote
                      of the checkout (glab has no resolved default to ask).
 
+GitLab served under a path (https://example.com/gitlab/group/proj): name the root
+in `[gitlab] roots = ["example.com/gitlab"]` of the tstack config, or in the path
+of $GITLAB_HOST. Remote and MR URLs are then split below the root, and the host
+stays example.com. Also set glab's own `subfolder` for that host
+(`glab config set subfolder gitlab --host example.com`) so its calls reach it.
+
 This module is the only place in tstack that runs `gh` or `glab`. Scripts import
 it; skills run it. `glab` defaults to gitlab.com, so every glab call passes the
 detected host, which makes self-hosted GitLab work.
@@ -68,6 +74,7 @@ and GitLab's only with the fast-forward merge method, so read `behind_by`.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import io
 import json
 import os
@@ -317,8 +324,45 @@ def push_url(path: str | Path) -> str:
     return url
 
 
-def split_remote(url: str) -> tuple[str, str]:
-    """Host (with port for http and https) and slug from a git remote URL."""
+def clean_root(value: str) -> str:
+    """HOST[:PORT][/PATH] of a GitLab root, from a host or URL: no scheme, no slashes
+    at the ends, host in lowercase."""
+    value = re.sub(r"^[a-z][a-z0-9+.-]*://", "", value.strip(), flags=re.IGNORECASE)
+    host, _, path = value.rsplit("@", 1)[-1].strip("/").partition("/")
+    return f"{host.lower()}/{path.strip('/')}" if path.strip("/") else host.lower()
+
+
+def gitlab_roots(path: str | Path = ".", env: Mapping[str, str] | None = None) -> list[str]:
+    """The URL roots that GitLab is served under (`example.com/gitlab`), longest first:
+    the path of $GITLAB_HOST, and `[gitlab] roots` in the tstack config. A root without
+    a path only names a host. Nothing is probed over the network."""
+    env = os.environ if env is None else env
+    roots = [clean_root(env["GITLAB_HOST"])] if env.get("GITLAB_HOST", "").strip() else []
+    spec = importlib.util.spec_from_file_location("tstack_config", Path(__file__).with_name("config.py"))
+    config = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(config)  # type: ignore[union-attr]
+    try:
+        roots += [clean_root(r) for r in config.load(str(path))[0]["gitlab"]["roots"]]
+    except config.ConfigError as error:
+        raise UsageError(f"tstack config: {error}") from None
+    return sorted(dict.fromkeys(roots), key=len, reverse=True)
+
+
+def strip_root(host: str, path: str, roots: Sequence[str]) -> tuple[str, str]:
+    """`path` below the GitLab root that `host` is served under: with the root
+    example.com/gitlab, ("example.com", "gitlab/g/p") gives ("example.com", "g/p")."""
+    path = path.strip("/")
+    for root in roots:
+        root_host, _, root_path = root.partition("/")
+        if root_host == host and root_path and (path + "/").startswith(root_path + "/"):
+            return host, path[len(root_path):].strip("/")
+    return host, path
+
+
+def split_remote(url: str, roots: Sequence[str] = ()) -> tuple[str, str]:
+    """Host (with port for http and https) and slug from a git remote URL. The
+    GitLab root of an http or https URL (see gitlab_roots) is not part of the slug;
+    ssh URLs never have it."""
     url = url.strip()
     scp = re.fullmatch(r"(?:[^@/\s]+@)?([^:/\s]+):(?!//)(.+)", url)
     if scp and "://" not in url:
@@ -331,6 +375,8 @@ def split_remote(url: str) -> tuple[str, str]:
         if parts.scheme in ("http", "https") and parts.port:
             host = f"{host}:{parts.port}"
         path = parts.path
+        if parts.scheme in ("http", "https"):
+            host, path = strip_root(host.lower(), path, roots)
     slug = re.sub(r"(\.git)?/*$", "", path.strip("/"))
     if "/" not in slug:
         raise UsageError(f"cannot read owner/name from remote '{url}'")
@@ -363,10 +409,15 @@ def forge_of(host: str, forced: str | None = None) -> str:
     raise UsageError(f"cannot tell whether {host} is GitHub or GitLab. Pass --forge github|gitlab.")
 
 
-def detect(path: str | Path = ".", forced: str | None = None) -> Repo:
+def root_hosts(roots: Sequence[str]) -> set[str]:
+    return {r.partition("/")[0] for r in roots}
+
+
+def detect(path: str | Path = ".", forced: str | None = None, roots: Sequence[str] | None = None) -> Repo:
     """The forge, host and slug of the push remote of the checkout in `path`."""
-    host, slug = split_remote(push_url(path))
-    return Repo(forge_of(host, forced), host, slug)
+    roots = gitlab_roots(path) if roots is None else roots
+    host, slug = split_remote(push_url(path), roots)
+    return Repo(forge_of(host, forced or ("gitlab" if host in root_hosts(roots) else None)), host, slug)
 
 
 def check_slug(repo: Repo) -> None:
@@ -375,15 +426,17 @@ def check_slug(repo: Repo) -> None:
         raise UsageError(f"'{repo.slug}' is not owner/name")
 
 
-def parse_url(raw: str) -> tuple[Repo, int] | None:
-    """Repo and number from a PR or MR URL, or None if raw is not one."""
+def parse_url(raw: str, roots: Sequence[str] = ()) -> tuple[Repo, int] | None:
+    """Repo and number from a PR or MR URL, or None if raw is not one. The GitLab
+    root (see gitlab_roots) is not part of the MR's slug."""
     raw = raw.strip()
     pull = re.fullmatch(r"https?://([^/\s]+)/([^/\s]+/[^/\s]+)/pull/(\d+)(?:[/?#]\S*)?", raw)
     if pull:
         return Repo("github", pull.group(1).lower(), pull.group(2)), int(pull.group(3))
     merge = re.fullmatch(r"https?://([^/\s]+)/([^\s?#]+?)/(?:-/)?merge_requests/(\d+)(?:[/?#]\S*)?", raw)
     if merge:
-        return Repo("gitlab", merge.group(1).lower(), merge.group(2)), int(merge.group(3))
+        host, slug = strip_root(merge.group(1).lower(), merge.group(2), roots)
+        return Repo("gitlab", host, slug), int(merge.group(3))
     return None
 
 
@@ -422,18 +475,21 @@ def bare_host(value: str) -> str:
     return value.split("/")[0].rsplit("@", 1)[-1].lower()
 
 
-def known_host(host: str, env: Mapping[str, str], here: Repo | None) -> bool:
+def known_host(host: str, env: Mapping[str, str], here: Repo | None, roots: Sequence[str] = ()) -> bool:
     """Whether `host` is one we know without asking a server: github.com, gitlab.com,
-    a name that says GitHub or GitLab, $GH_HOST, $GITLAB_HOST, or the push remote's host.
+    a name that says GitHub or GitLab, $GH_HOST, $GITLAB_HOST, a host in `[gitlab] roots`,
+    or the push remote's host.
     Only these make the first segment of `--repo A/B/C` a host, so `--repo group.x/sub/proj`
     is a GitLab subgroup. (gh's and glab's config files are not read: their location and
     format vary by OS and version, and a host named there can be set in the env instead.)"""
     host = host.lower()
     named = {"github.com", "gitlab.com", *(bare_host(env[k]) for k in ("GH_HOST", "GITLAB_HOST") if env.get(k))}
+    named |= root_hosts(roots)
     return host in named or named_forge(host) is not None or (here is not None and host == here.host)
 
 
-def repo_of(repo: str | None, forced: str | None = None, path: str | Path = ".", env: Mapping[str, str] | None = None) -> Repo:
+def repo_of(repo: str | None, forced: str | None = None, path: str | Path = ".", env: Mapping[str, str] | None = None,
+            roots: Sequence[str] | None = None) -> Repo:
     """The repo that a command acts on. See the top of this file.
 
     With `repo` (SLUG or HOST/SLUG, the host being a known one: see known_host)
@@ -442,8 +498,9 @@ def repo_of(repo: str | None, forced: str | None = None, path: str | Path = ".",
     "gitlab" in a checkout of another forge, a bare SLUG is on gitlab.com, not on
     the checkout's host. Without it: GitHub asks gh, GitLab uses the push remote."""
     env = os.environ if env is None else env
+    roots = gitlab_roots(path, env) if roots is None else roots
     try:
-        here: Repo | None = detect(path, forced)
+        here: Repo | None = detect(path, forced, roots)
         why = None
     except ForgeError as error:
         here, why = None, error
@@ -451,13 +508,15 @@ def repo_of(repo: str | None, forced: str | None = None, path: str | Path = ".",
         parts = repo.split("/")
         # HOST/SLUG, as gh and glab write it. A GitHub slug has two parts, so with
         # --forge github any dotted first part is a host; otherwise it must be a known one.
-        if len(parts) > 2 and "." in parts[0] and (forced == "github" or known_host(parts[0], env, here)):
+        if len(parts) > 2 and "." in parts[0] and (forced == "github" or known_host(parts[0], env, here, roots)):
             host, repo = parts[0].lower(), "/".join(parts[1:])
             if not forced:  # $GH_HOST, $GITLAB_HOST and the push remote already say which forge
                 own = {bare_host(env.get(k, "")): kind for k, kind in (("GH_HOST", "github"), ("GITLAB_HOST", "gitlab"))}
+                own.update({h: "gitlab" for h in root_hosts(roots)})
                 if here is not None:
                     own[here.host] = here.forge
                 forced = own.get(host)
+            host, repo = strip_root(host, repo, roots)
             return Repo(forced or forge_of(host), host, repo)
         if here and here.forge == "gitlab" and (forced is None or detected_forge_is(here.host, "gitlab")):
             return Repo("gitlab", here.host, repo)
@@ -483,7 +542,8 @@ def locate(raw: str, repo: str | None = None, forced: str | None = None, path: s
     """The forge client and change request number for a number or URL. `repo` is
     SLUG or HOST/SLUG. Without it the repo comes from the URL, or from the push
     remote of `path`."""
-    url = parse_url(raw)
+    roots = gitlab_roots(path)
+    url = parse_url(raw, roots)
     number = re.fullmatch(r"[#!]?(\d+)", raw.strip())
     if url:
         found, num = url
@@ -496,7 +556,7 @@ def locate(raw: str, repo: str | None = None, forced: str | None = None, path: s
     if num <= 0:
         raise UsageError(f"'{raw}' is not a valid PR number")
     if found is None:
-        found = repo_of(repo, forced, path)
+        found = repo_of(repo, forced, path, roots=roots)
     check_slug(found)
     return connect(found), num
 
