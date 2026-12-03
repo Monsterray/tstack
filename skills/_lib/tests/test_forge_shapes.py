@@ -201,7 +201,10 @@ class BridgeTests(Quiet):
         own = fixture_json("gitlab/real_jobs.json")
         own[0]["status"] = jobs
         bridges = [bridge or fixture_json("gitlab/real_bridges.json")[0]]
-        cli = real_gitlab_cli(json.dumps(own))
+        # Like the real API, the commit's statuses list each bridge job too.
+        listed = [{"id": 903, "name": b["name"], "status": b["status"], "pipeline_id": 286,
+                   "allow_failure": b.get("allow_failure", False), "target_url": b.get("web_url")} for b in bridges]
+        cli = real_gitlab_cli(json.dumps(own), json.dumps(listed))
         cli.handlers.insert(0, (glab("projects/294/pipelines/286/bridges?per_page=100"), reply(json.dumps(bridges))))
         cli.handlers.insert(0, (
             glab("projects/294/pipelines/288/jobs?per_page=100"),
@@ -244,6 +247,43 @@ class BridgeTests(Quiet):
     def test_an_allowed_failure_in_the_child_passes(self) -> None:
         checks = self.checks(child_jobs=[self.child_job("unit", "failed", allow_failure=True)])
         self.assertEqual(checks["child / unit"]["bucket"], "pass")
+
+    def test_an_allowed_failure_bridge_passes_its_failed_child_jobs(self) -> None:
+        bridge = dict(fixture_json("gitlab/real_bridges.json")[0], allow_failure=True)
+        checks = self.checks(child_jobs=[self.child_job("unit", "failed")], bridge=bridge)
+        self.assertEqual(checks["child / unit"]["bucket"], "pass")
+        self.assertEqual(forge.rollup(checks), "pass")
+
+    def test_the_bridge_listed_as_a_status_is_not_a_second_row(self) -> None:
+        bridge = dict(fixture_json("gitlab/real_bridges.json")[0], status="canceled")
+        checks = self.checks(child_jobs=[self.child_job("unit", "success")], bridge=bridge)
+        self.assertEqual(sorted(checks), ["child / unit", "test"])
+        self.assertEqual(forge.rollup(checks), "pass")
+
+    def test_a_failed_grandchild_pipeline_is_the_bridge_row(self) -> None:
+        bridge = fixture_json("gitlab/real_bridges.json")[0]
+        bridge["downstream_pipeline"]["status"] = "failed"
+        checks = self.checks(child_jobs=[self.child_job("trigger", "success")], bridge=bridge)
+        self.assertEqual({n: c["bucket"] for n, c in checks.items()},
+                         {"test": "pass", "child / trigger": "pass", "child": "fail"})
+        bridge["downstream_pipeline"]["status"] = "canceled"
+        self.assertEqual(self.checks(child_jobs=[self.child_job("trigger", "success")], bridge=bridge)["child"]["bucket"], "cancel")
+        bridge["allow_failure"] = True
+        bridge["downstream_pipeline"]["status"] = "failed"
+        checks = self.checks(child_jobs=[self.child_job("trigger", "success")], bridge=bridge)
+        self.assertEqual(forge.rollup(checks), "pass")
+
+    def test_a_failed_child_job_needs_no_bridge_row(self) -> None:
+        bridge = fixture_json("gitlab/real_bridges.json")[0]
+        bridge["downstream_pipeline"]["status"] = "failed"
+        checks = self.checks(child_jobs=[self.child_job("unit", "failed")], bridge=bridge)
+        self.assertEqual(sorted(checks), ["child / unit", "test"])
+
+    def test_a_manual_bridge_reads_skipping(self) -> None:
+        bridge = dict(fixture_json("gitlab/real_bridges.json")[0], downstream_pipeline=None, status="manual")
+        checks = self.checks(bridge=bridge)
+        self.assertEqual(checks["child"]["bucket"], "skipping")
+        self.assertEqual(forge.rollup(checks), "pass")
 
     def test_an_unreadable_downstream_project_falls_back_to_the_pipeline_status(self) -> None:
         checks = self.checks(child_reply=reply(stderr="glab: 404 Not Found (HTTP 404)", code=1))

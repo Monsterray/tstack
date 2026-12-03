@@ -956,12 +956,14 @@ class GitLab(Forge):
             rows.append({"name": job["name"], "bucket": bucket, "link": job.get("web_url") or "", "description": job["status"]})
         # A bridge job triggers a child or downstream pipeline. Its jobs count as
         # checks named `<bridge> / <job>`. One level only.
-        for bridge in self.get(f"{owner}/pipelines/{pipeline['id']}/bridges", paginate=True):
+        bridges = self.get(f"{owner}/pipelines/{pipeline['id']}/bridges", paginate=True)
+        for bridge in bridges:
             rows += self.bridge_rows(bridge)
         # External statuses (Jenkins and other CI) are not jobs of the pipeline.
         # The endpoint lists every pipeline on the commit: keep this pipeline's
         # rows (and rows with no pipeline), then the newest row of each name.
-        names = {r["name"] for r in rows}
+        # GitLab also lists each bridge job there as a status: bridge_rows already covers it.
+        names = {r["name"] for r in rows} | {b["name"] for b in bridges}
         newest_status: dict[str, Json] = {}
         for status in self.get(f"{owner}/repository/commits/{pipeline['sha']}/statuses", paginate=True):
             if status.get("pipeline_id") not in (None, pipeline["id"]):
@@ -996,13 +998,16 @@ class GitLab(Forge):
         bridge itself while there is no downstream pipeline (or no job in it) to read."""
         name, link = bridge["name"], bridge.get("web_url") or ""
         down = bridge.get("downstream_pipeline")
+        allowed = bool(bridge.get("allow_failure"))
         if not down:
-            # Not started yet (created, pending, manual...) reads as pending, never as green.
+            # Not started yet (created, pending, running) and a success with no pipeline to
+            # read read as pending, never as green. A manual bridge reads skipping like any
+            # manual job: nobody has run it, so it neither blocks a merge forever nor reads green.
             status = bridge["status"]
             bucket = job_bucket(status)
             if bucket == "pass":
                 bucket = "pending"
-            elif bucket == "fail" and bridge.get("allow_failure"):
+            elif bucket == "fail" and allowed:
                 bucket = "pass"
             return [{"name": name, "bucket": bucket, "link": link, "description": status}]
         rows = []
@@ -1015,15 +1020,19 @@ class GitLab(Forge):
             jobs = []  # a private downstream project
         for job in jobs:
             bucket = job_bucket(job["status"])
-            if bucket == "fail" and job.get("allow_failure"):
+            if bucket == "fail" and (job.get("allow_failure") or allowed):
                 bucket = "pass"
             rows.append({
                 "name": f"{name} / {job['name']}", "bucket": bucket,
                 "link": job.get("web_url") or "", "description": job["status"],
             })
-        if not rows:
+        # A failed pipeline with no failed job of its own failed below this level (a
+        # grandchild pipeline): the bridge row carries that.
+        failed_below = down["status"] in ("failed", "canceled") and not any(
+            r["bucket"] in ("fail", "cancel") for r in rows)
+        if not rows or failed_below:
             bucket = job_bucket(down["status"])
-            if bucket == "fail" and bridge.get("allow_failure"):
+            if bucket == "fail" and allowed:
                 bucket = "pass"
             rows.append({
                 "name": name, "bucket": bucket, "link": down.get("web_url") or link,
