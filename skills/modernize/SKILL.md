@@ -37,7 +37,7 @@ Resolve the PR with `forge.py view` and record its URL, state, base, head
 repository and branch (`head_repo`, `head_ref`, and `is_cross_repo`), current
 head SHA, author, checks, and review state. On GitLab `reviews` holds only
 approvals (state `approved`, no body); `commit` is the head only when the
-approval is newer than it, else null. `behind_by` above 0 means the head is behind the base
+approval came after the head was pushed, else null. `behind_by` above 0 means the head is behind the base
 (null is unknown, so check again); `merge_state` can say CLEAN while it is.
 Read the title, body, linked issues, commits,
 review threads, and complete diff. State the smallest coherent

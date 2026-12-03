@@ -322,13 +322,17 @@ class ApprovalTests(Quiet):
         self.assertEqual(review["url"], cr["url"])
         self.assertEqual(set(review), {"id", "url", "body", "author", "bot", "created", "state", "commit"})
 
-    def approved_at(self, at: str, committed: str | None = "2026-12-02T19:41:17.000-08:00") -> dict:
+    def approved_at(self, at: str, pushed: str | None = "2026-12-02T19:41:17.000-08:00", sha: str = REAL_HEAD) -> dict:
         body = {"approved_by": [{"user": {"id": 25, "username": "alice"}, "approved_at": at}]}
         cli = real_gitlab_cli()
         cli.handlers.insert(0, (glab(f"{PROJECT}/merge_requests/1/approvals"), reply(json.dumps(body))))
-        answer = reply(json.dumps({"id": REAL_HEAD, "committed_date": committed})) if committed else reply(
-            stderr="glab: 404 Not Found (HTTP 404)", code=1)
-        cli.handlers.insert(0, (glab(f"{PROJECT}/repository/commits/{REAL_HEAD}"), answer))
+        versions = [  # newest first, as GitLab lists them; the head was pushed twice
+            {"id": 3, "head_commit_sha": sha, "created_at": "2026-12-04T00:00:00.000Z"},
+            {"id": 2, "head_commit_sha": sha, "created_at": pushed},
+            {"id": 1, "head_commit_sha": "0" * 40, "created_at": "2026-11-30T00:00:00.000Z"},
+        ]
+        answer = reply(json.dumps(versions)) if pushed else reply(stderr="glab: 404 Not Found (HTTP 404)", code=1)
+        cli.handlers.insert(0, (glab(f"{PROJECT}/merge_requests/1/versions?per_page=100"), answer))
         with fakes.installed(cli):
             cr = REAL.view(1)
         return cr["reviews"][0] | {"head": cr["head"]}
@@ -345,8 +349,15 @@ class ApprovalTests(Quiet):
         first = self.approved_at("2026-12-01T00:00:00.000Z")
         self.assertNotEqual(first["id"], self.approved_at("2026-12-03T05:00:00.000Z")["id"])
 
-    def test_an_unreadable_head_commit_leaves_the_commit_unknown(self) -> None:
-        self.assertIsNone(self.approved_at("2026-12-03T05:00:00.000Z", committed=None)["commit"])
+    def test_an_approval_before_the_head_was_pushed_is_not_on_the_head(self) -> None:
+        # After the commit could have been made, but before the push (03:41Z).
+        self.assertIsNone(self.approved_at("2026-12-03T03:00:00.000Z")["commit"])
+
+    def test_unreadable_versions_leave_the_commit_unknown(self) -> None:
+        self.assertIsNone(self.approved_at("2026-12-03T05:00:00.000Z", pushed=None)["commit"])
+
+    def test_no_version_with_the_head_leaves_the_commit_unknown(self) -> None:
+        self.assertIsNone(self.approved_at("2026-12-03T05:00:00.000Z", sha="f" * 40)["commit"])
 
     def test_an_approval_does_not_move_the_cursor_or_count_as_a_comment(self) -> None:
         plain, _ = self.view()

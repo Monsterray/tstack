@@ -14,10 +14,11 @@ Every command takes [--repo [HOST/]SLUG] [--forge github|gitlab] [--path DIR].
 go to stderr and exit 1; bad arguments exit 2.
 
 Which repo a command acts on:
-  --repo HOST/SLUG   exactly that, when HOST is github.com, gitlab.com, a name with
-                     github or gitlab in it, $GH_HOST, $GITLAB_HOST or the host of the
-                     checkout's push remote. Any other first part is part of a GitLab
-                     SLUG (group.x/sub/proj), unless --forge github.
+  --repo HOST/SLUG   exactly that, when HOST is github.com, gitlab.com, a name with a
+                     github or gitlab label (gitlab.example.com), $GH_HOST, $GITLAB_HOST,
+                     a `[gitlab] roots` host, the checkout's push remote host, or a host
+                     gh or glab is logged in to (asked once). Any other first part is part
+                     of a GitLab SLUG (group.x/sub/proj), unless --forge github.
   --repo SLUG        on GitHub, $GH_HOST or github.com, whatever the checkout
                      is. With --forge gitlab, the host of the checkout.
   no --repo          GitHub: what `gh repo view` resolves in --path. That is
@@ -436,8 +437,8 @@ def check_slug(repo: Repo) -> None:
         first = repo.slug.split("/")[0]
         hint = ""
         if repo.forge == "github" and "." in first and repo.slug.count("/") > 1:
-            hint = (f". If {first} is a host, gh or glab must be logged in to it, or pass it as HOST/owner/name "
-                    "with --forge github|gitlab, or set GH_HOST or GITLAB_HOST")
+            hint = (f". If {first} is a host, log gh or glab in to it, pass HOST/owner/name with "
+                    "--forge github, or set GH_HOST or GITLAB_HOST")
         raise UsageError(f"'{repo.slug}' is not owner/name{hint}")
 
 
@@ -492,11 +493,11 @@ def bare_host(value: str) -> str:
 
 def known_host(host: str, env: Mapping[str, str], here: Repo | None, roots: Sequence[str] = ()) -> bool:
     """Whether `host` is one we know without asking a server: github.com, gitlab.com,
-    a name that says GitHub or GitLab, $GH_HOST, $GITLAB_HOST, a host in `[gitlab] roots`,
-    or the push remote's host.
-    Only these make the first segment of `--repo A/B/C` a host, so `--repo group.x/sub/proj`
-    is a GitLab subgroup. (gh's and glab's config files are not read: their location and
-    format vary by OS and version, and a host named there can be set in the env instead.)"""
+    a name with a github or gitlab label, $GH_HOST, $GITLAB_HOST, a host in `[gitlab] roots`,
+    or the push remote's host. For any other dotted first segment of `--repo A/B/C`,
+    repo_of asks gh and glab once (probe_forge); if neither is logged in to it, it is part
+    of a GitLab slug. (gh's and glab's config files are not read: their location and
+    format vary by OS and version.)"""
     host = host.lower()
     named = {"github.com", "gitlab.com", *(bare_host(env[k]) for k in ("GH_HOST", "GITLAB_HOST") if env.get(k))}
     named |= root_hosts(roots)
@@ -1050,21 +1051,25 @@ class GitLab(Forge):
             return []  # approvals are not available on every plan
         entries = data.get("approved_by") or []
         # Approvals can survive a push, and GitLab does not say which commit one covers.
-        # `approved_at` after the head commit's date means it is on the head; without
-        # either date the commit is unknown (None, never on the head).
-        committed = None
+        # An `approved_at` after the head was pushed (its first MR version) means it is on
+        # the head. The commit date would not do: it is the committer's clock, not the push.
+        # Without either time the commit is unknown (None, never on the head).
+        pushed = None
         if any(e.get("approved_at") for e in entries):
             try:
-                committed = when(self.get(f"{self.project}/repository/commits/{head}").get("committed_date"))
+                versions = self.get(f"{self.mr(number)}/versions", paginate=True)
             except ForgeError as error:
                 if error.transient:
                     raise
+                versions = []
+            times = [v["created_at"] for v in versions if v.get("head_commit_sha") == head and v.get("created_at")]
+            pushed = min(map(when, times)) if times else None
         reviews = []
         for entry in entries:
             user = entry.get("user") or {}
             login = user.get("username") or "ghost"
             at = entry.get("approved_at")
-            on_head = bool(at and committed and when(at) >= committed)
+            on_head = bool(at and pushed is not None and when(at) >= pushed)
             reviews.append({
                 # A re-approval has a new time, so it is a new event.
                 "id": f"approval-{user.get('id', login)}" + (f"-{at}" if at else ""), "url": url, "body": "",
