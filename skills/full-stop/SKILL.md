@@ -34,7 +34,7 @@ To turn it off, on GitHub run `gh pr merge <pr> --disable-auto`. On GitLab run:
 
 ```bash
 glab api --hostname <host> -X POST \
-  projects/<id>/merge_requests/<iid>/cancel_auto_merge
+  "projects/<group>%2F<project>/merge_requests/<iid>/cancel_auto_merge"
 ```
 
 (GitLab before 19.5: `cancel_merge_when_pipeline_succeeds`.) Report these
@@ -48,7 +48,8 @@ final report steps with a handoff. Proof and review must cover the final diff;
 recheck behavior changes and meaningful conflict fixes before handoff.
 
 Fetch the target branch and check the live PR's head, base, checks, reviews,
-and mergeability with `python3 <skill-dir>/../_lib/forge.py view <pr>`. Confirm
+and mergeability with `python3 <skill-dir>/../_lib/forge.py view <pr>`
+(`behind_by` above 0 means behind; null is unknown, so check again). Confirm
 it is open, not a draft (`draft`), and not set to merge (`auto_merge`) without
 the user. If someone else merged it, report that instead.
 

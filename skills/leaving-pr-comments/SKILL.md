@@ -63,7 +63,9 @@ shown. Write the comment to a file and post it:
 python3 <skill-dir>/../_lib/forge.py comment <pr> --body-file <file> [--thread <id>]
 ```
 
-`--thread` replies inside a review thread. `forge.py view <pr>` lists the thread
-ids. After posting, verify that the forge returned the comment URL. Resolve a
-review thread, with `forge.py resolve <pr> <thread>`, only after its response
-was posted successfully.
+On Windows, always pass a file: Windows PowerShell 5.1 turns non-ASCII into `?`
+when piping to `--body-file -`. `--thread` replies inside a review thread.
+`forge.py view <pr>` lists the thread ids. After posting, verify that the forge
+returned the comment URL. Resolve a review thread, with
+`forge.py resolve <pr> <thread>`, only after its response was posted
+successfully.

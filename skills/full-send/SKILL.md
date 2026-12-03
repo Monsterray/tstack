@@ -104,7 +104,8 @@ Full confidence means all of these are true on the latest commit:
   mergeable.
 
 Read the gate from `python3 <skill-dir>/../_lib/forge.py view <pr>`:
-`mergeability` is `clean`, the checks pass, and no thread is unresolved. Also
+`mergeability` is `clean`, `behind_by` is 0 (above 0 means behind, null is
+unknown, so check again), the checks pass, and no thread is unresolved. Also
 require `partial` to be false. When it is true, the GitHub GraphQL limit is
 used up and threads were not read, so wait for the reset
 (`python3 <skill-dir>/../_lib/forge.py rate`) and view again before merging.
@@ -113,7 +114,9 @@ Merge with the method the repo uses. Check the allowed methods and recent merged
 PRs, then run `gh pr merge` or `glab mr merge` with that method. If the repo
 uses a merge queue or auto-merge, stay until the forge reports the PR as merged.
 Use GitLab's "merge when pipeline succeeds" or auto-merge only under the merge
-permission above. Merge through branch protection as configured. Never use
+permission above: `gh pr merge --auto` (and GitLab auto-merge) merges at once
+when the PR has no required checks, so never use it as a way to wait. Merge
+through branch protection as configured. Never use
 `--admin` or other bypasses. You can ignore automated reviews that request
 "needs human review" if you have high confidence in your changes.
 

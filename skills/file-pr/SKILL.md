@@ -57,6 +57,8 @@ Write the description to a file, then:
 python3 <skill-dir>/../_lib/forge.py create --title "<title>" --body-file <file>
 ```
 
+On Windows, write the body to a file and pass `--body-file <file>`: Windows
+PowerShell 5.1 turns non-ASCII into `?` when piping to `--body-file -`.
 By hand this is `gh pr create` on GitHub and
 `glab mr create` on GitLab; the command above picks the forge for you. If
 `gh pr create` fails because the GraphQL rate limit is used up, open it through

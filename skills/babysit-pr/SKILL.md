@@ -71,6 +71,7 @@ unresolved threads, PR closed), and 2 on bad input.
   head, and no unresolved threads. Use this to babysit.
 - `green`: required checks only (on GitLab, every pipeline job, because GitLab
   has no required checks). Use it when the repo has no Greptile or Macroscope.
+  On a PR with no CI it exits 1 after 10 minutes; use `any-change` there.
 - `any-change`: exit on the first event.
 
 In the Claude Code CLI, run it with the Monitor tool (`timeout_ms: 3600000`),
@@ -127,8 +128,10 @@ narrows code.
 Keep an eye on changes to `main` and rebase when needed. `pr-wait` reports when
 new base commits touch this PR's files, and when the PR becomes BEHIND or DIRTY.
 `watch_pull_request` and the desktop app monitor may report conflicts only, so
-check for BEHIND yourself (`forge.py view` shows `merge_state` and
-`mergeability`) before you call the PR ready.
+check for BEHIND yourself before you call the PR ready: `forge.py view` shows
+`behind_by`, and a value above 0 means behind (null is unknown, so check
+again). Do not rely on `merge_state` for this: without branch protection, or
+with GitLab's merge-commit method, it stays CLEAN when the PR is behind.
 If an overlapping PR makes this one obsolete, stop monitoring, report it to the
 user, and ask before closing the PR unless closure was explicitly authorized.
 
@@ -140,6 +143,6 @@ Otherwise report that the PR is ready. On GitLab, never turn on "merge when
 pipeline succeeds" or auto-merge unless you may merge. Before you call the PR
 ready, check that `forge.py view` shows `partial` false; if it is true, threads
 were not read, so wait for the rate-limit reset and view again. Right before a
-merge, run `git fetch` and check the PR again. Never merge when it is BEHIND or
-DIRTY, or when base commits that landed after the last green run touch this
-PR's files. Rebase, push, and wait for green again.
+merge, run `git fetch` and check the PR again. Never merge when `behind_by` is
+above 0, when it is DIRTY, or when base commits that landed after the last
+green run touch this PR's files. Rebase, push, and wait for green again.
