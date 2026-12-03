@@ -64,6 +64,7 @@ def gitlab_cli() -> Cli:
     cli.on(glab("projects/acme%2Fwidgets/repository/branches/main"), reply(fixture("gitlab/branch.json")))
     cli.on(glab("projects/77/pipelines/3002/jobs?per_page=100"), reply(fixture("gitlab/jobs_page1.json") + fixture("gitlab/jobs_page2.json")))
     cli.on(lambda argv: argv[:3] == ["glab", "api", "projects/acme%2Fwidgets/repository/compare?from=" + argv[2].split("from=")[-1]] and "repository/compare" in argv[2], reply(fixture("gitlab/compare.json")))
+    cli.on(lambda argv: "/repository/commits/" in argv[2] and "/statuses" in argv[2], reply("[]"))
     cli.on(glab("projects/acme%2Fwidgets/merge_requests", "-X", "POST"), reply(fixture("gitlab/mr_created.json")))
     cli.on(glab("projects/acme%2Fwidgets", "--include"), reply(fixture("gitlab/project_headers.txt")))
     cli.on(glab("projects/acme%2Fwidgets"), reply(fixture("gitlab/project.json")))
@@ -562,12 +563,21 @@ class GitHubTests(Quiet):
 
     def test_required_checks_ignore_404_and_log_other_errors(self) -> None:
         cli = Cli().on(api("repos/acme/widgets/rules/branches/main"), reply(stderr="gh: Not Found (HTTP 404)", code=1))
-        cli.on(api("repos/acme/widgets/branches/main/protection/required_status_checks"), reply(stderr="gh: Forbidden (HTTP 403)", code=1))
+        cli.on(api("repos/acme/widgets/branches/main/protection/required_status_checks"), reply(stderr="gh: Unprocessable (HTTP 422)", code=1))
         logged: list[str] = []
         with fakes.installed(cli), mock.patch.object(forge, "log", logged.append):
             self.assertEqual(github().required_checks("main"), set())
         self.assertEqual(len(logged), 1)
-        self.assertIn("HTTP 403", logged[0])
+        self.assertIn("HTTP 422", logged[0])
+
+    def test_required_checks_are_quiet_when_protection_needs_a_paid_plan(self) -> None:
+        upgrade = "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)"
+        cli = Cli().on(api("repos/acme/widgets/rules/branches/main"), reply(stderr=upgrade, code=1))
+        cli.on(api("repos/acme/widgets/branches/main/protection/required_status_checks"), reply(stderr=upgrade, code=1))
+        logged: list[str] = []
+        with fakes.installed(cli), mock.patch.object(forge, "log", logged.append):
+            self.assertEqual(github().required_checks("main"), set())
+        self.assertEqual(logged, [])
 
     def test_files_compare_and_behind_by(self) -> None:
         with fakes.installed(github_cli()):

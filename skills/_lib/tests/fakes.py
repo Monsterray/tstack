@@ -49,7 +49,8 @@ class Cli:
     def __init__(self) -> None:
         self.handlers: list[tuple[Any, Any]] = []
         self.calls: list[list[str]] = []
-        self.inputs: list[str | None] = []
+        self.inputs: list[str | None] = []  # stdin as text
+        self.raw_inputs: list[bytes | str | None] = []  # stdin as given to the child
         self.cwds: list[Any] = []
         self.hostnames: list[str] = []  # the value of each `--hostname`, in order
 
@@ -62,12 +63,14 @@ class Cli:
         self.hostnames += [argv[i + 1] for i, part in enumerate(argv[:-1]) if part == "--hostname"]
         argv = normalize(argv)
         self.calls.append(argv)
-        self.inputs.append(kwargs.get("input"))
+        given = kwargs.get("input")
+        self.raw_inputs.append(given)
+        self.inputs.append(given.decode("utf-8") if isinstance(given, bytes) else given)
         self.cwds.append(kwargs.get("cwd"))
         for match, answer in self.handlers:
             hit = match(argv) if callable(match) else tuple(argv[: len(match)]) == match
             if hit:
-                return answer(argv, kwargs.get("input")) if callable(answer) else answer
+                return answer(argv, self.inputs[-1]) if callable(answer) else answer
         return reply(stderr=f"fake: no handler for {' '.join(argv)}", code=1)
 
     def count(self, *prefix: str) -> int:

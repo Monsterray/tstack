@@ -1,0 +1,28 @@
+{
+  "name": "main",
+  "commit": {
+    "id": "dcf8e93d28c1e16f3c49b5e601b8b6c3ef3ce1bd",
+    "short_id": "dcf8e93d",
+    "created_at": "2026-12-02T19:40:26.000-08:00",
+    "parent_ids": [
+      "6340e257d768e1d9011763ea82ee4df21d2a0a25",
+      "7e76a3073ff06fd2267235e6608f229cc2f04bbf"
+    ],
+    "title": "Merge branch 'feat/green' into 'main'",
+    "message": "Merge branch 'feat/green' into 'main'\n\ngreen: throwaway\n\nSee merge request alice/tstack-sandbox!2",
+    "author_name": "Alice Example",
+    "authored_date": "2026-12-02T19:40:26.000-08:00",
+    "committer_name": "Alice Example",
+    "committed_date": "2026-12-02T19:40:26.000-08:00",
+    "trailers": {},
+    "extended_trailers": {},
+    "web_url": "https://gitlab.example.com/alice/tstack-sandbox/-/commit/dcf8e93d28c1e16f3c49b5e601b8b6c3ef3ce1bd"
+  },
+  "merged": false,
+  "protected": true,
+  "developers_can_push": false,
+  "developers_can_merge": false,
+  "can_push": true,
+  "default": true,
+  "web_url": "https://gitlab.example.com/alice/tstack-sandbox/-/tree/main"
+}

@@ -1,0 +1,339 @@
+[
+  {
+    "id": "790e76d05b01c49281f2d04322520b51c3de6df2",
+    "individual_note": true,
+    "resolvable": false,
+    "notes": [
+      {
+        "id": 6086,
+        "type": null,
+        "body": "Top-level comment: café 🚀 ✅ 中文\nsecond line",
+        "author": {
+          "id": 25,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "web_url": "https://gitlab.example.com/alice"
+        },
+        "created_at": "2026-12-02T19:30:15.301-08:00",
+        "updated_at": "2026-12-02T19:30:15.301-08:00",
+        "system": false,
+        "noteable_id": 485,
+        "noteable_type": "MergeRequest",
+        "project_id": 294,
+        "resolvable": false,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": 1,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "187b9a7600c4a0fa492583168e9e9ad6c52a4ce1",
+    "individual_note": true,
+    "resolvable": false,
+    "notes": [
+      {
+        "id": 6087,
+        "type": null,
+        "body": "> [!NOTE]\n> callout test\n\nafter",
+        "author": {
+          "id": 25,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "web_url": "https://gitlab.example.com/alice"
+        },
+        "created_at": "2026-12-02T19:30:18.526-08:00",
+        "updated_at": "2026-12-02T19:30:18.526-08:00",
+        "system": false,
+        "noteable_id": 485,
+        "noteable_type": "MergeRequest",
+        "project_id": 294,
+        "resolvable": false,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": 1,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "7694edd7038e74f23a62bc6fdb856c50051faebe",
+    "individual_note": false,
+    "resolvable": true,
+    "resolved": true,
+    "notes": [
+      {
+        "id": 6088,
+        "type": "DiffNote",
+        "body": "inline question: why sub? ✨",
+        "author": {
+          "id": 25,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "web_url": "https://gitlab.example.com/alice"
+        },
+        "created_at": "2026-12-02T19:30:29.297-08:00",
+        "updated_at": "2026-12-02T19:30:59.140-08:00",
+        "system": false,
+        "noteable_id": 485,
+        "noteable_type": "MergeRequest",
+        "project_id": 294,
+        "commit_id": null,
+        "position": {
+          "base_sha": "6340e257d768e1d9011763ea82ee4df21d2a0a25",
+          "start_sha": "6340e257d768e1d9011763ea82ee4df21d2a0a25",
+          "head_sha": "7b3e1633e6c5cdec178f49fe4cef26b9995a38c8",
+          "old_path": "app.py",
+          "new_path": "app.py",
+          "position_type": "text",
+          "old_line": null,
+          "new_line": 5,
+          "line_range": null
+        },
+        "resolvable": true,
+        "resolved": true,
+        "resolved_by": {
+          "id": 25,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "web_url": "https://gitlab.example.com/alice"
+        },
+        "resolved_at": "2026-12-02T19:30:59.140-08:00",
+        "suggestions": [],
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": 1,
+        "commands_changes": {}
+      },
+      {
+        "id": 6089,
+        "type": "DiffNote",
+        "body": "Reply: sub is for tests 👍",
+        "author": {
+          "id": 25,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "web_url": "https://gitlab.example.com/alice"
+        },
+        "created_at": "2026-12-02T19:30:55.714-08:00",
+        "updated_at": "2026-12-02T19:30:59.140-08:00",
+        "system": false,
+        "noteable_id": 485,
+        "noteable_type": "MergeRequest",
+        "project_id": 294,
+        "commit_id": null,
+        "position": {
+          "base_sha": "6340e257d768e1d9011763ea82ee4df21d2a0a25",
+          "start_sha": "6340e257d768e1d9011763ea82ee4df21d2a0a25",
+          "head_sha": "7b3e1633e6c5cdec178f49fe4cef26b9995a38c8",
+          "old_path": "app.py",
+          "new_path": "app.py",
+          "position_type": "text",
+          "old_line": null,
+          "new_line": 5,
+          "line_range": null
+        },
+        "resolvable": true,
+        "resolved": true,
+        "resolved_by": {
+          "id": 25,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "web_url": "https://gitlab.example.com/alice"
+        },
+        "resolved_at": "2026-12-02T19:30:59.140-08:00",
+        "suggestions": [],
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": 1,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "39ba729377508d4772c1f049920e1db0b156452b",
+    "individual_note": true,
+    "resolvable": false,
+    "notes": [
+      {
+        "id": 6090,
+        "type": null,
+        "body": "resolved all threads",
+        "author": {
+          "id": 25,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "web_url": "https://gitlab.example.com/alice"
+        },
+        "created_at": "2026-12-02T19:30:59.191-08:00",
+        "updated_at": "2026-12-02T19:30:59.198-08:00",
+        "system": true,
+        "noteable_id": 485,
+        "noteable_type": "MergeRequest",
+        "project_id": 294,
+        "resolvable": false,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": 1,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "55ba4b7c496b4fcd4c715702cf450bbc1128d4f5",
+    "individual_note": true,
+    "resolvable": false,
+    "notes": [
+      {
+        "id": 6091,
+        "type": null,
+        "body": "PS utf8: café 🚀\nline2",
+        "author": {
+          "id": 25,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "web_url": "https://gitlab.example.com/alice"
+        },
+        "created_at": "2026-12-02T19:31:12.650-08:00",
+        "updated_at": "2026-12-02T19:31:12.650-08:00",
+        "system": false,
+        "noteable_id": 485,
+        "noteable_type": "MergeRequest",
+        "project_id": 294,
+        "resolvable": false,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": 1,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "a88950114795436d45db2ded6d986a0cc12a6cce",
+    "individual_note": true,
+    "resolvable": false,
+    "notes": [
+      {
+        "id": 6092,
+        "type": null,
+        "body": "added 2 commits\n\n<ul><li>6340e257 - 1 commit from branch <code>main</code></li><li>7b3e1633 - feat: add sub</li></ul>\n\n[Compare with previous version](/alice/tstack-sandbox/-/merge_requests/1/diffs?diff_id=1921&start_sha=881944b87a20966369494eb9124007f52ed2856f)",
+        "author": {
+          "id": 25,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "web_url": "https://gitlab.example.com/alice"
+        },
+        "created_at": "2026-12-02T19:38:13.224-08:00",
+        "updated_at": "2026-12-02T19:38:13.237-08:00",
+        "system": true,
+        "noteable_id": 485,
+        "noteable_type": "MergeRequest",
+        "project_id": 294,
+        "resolvable": false,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": 1,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "80a14962d924c776b85bb4776ecf16037116eaa2",
+    "individual_note": true,
+    "resolvable": false,
+    "notes": [
+      {
+        "id": 6093,
+        "type": null,
+        "body": "enabled an automatic merge when all merge checks for 7b3e1633e6c5cdec178f49fe4cef26b9995a38c8 pass",
+        "author": {
+          "id": 25,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "web_url": "https://gitlab.example.com/alice"
+        },
+        "created_at": "2026-12-02T19:39:22.355-08:00",
+        "updated_at": "2026-12-02T19:39:22.362-08:00",
+        "system": true,
+        "noteable_id": 485,
+        "noteable_type": "MergeRequest",
+        "project_id": 294,
+        "resolvable": false,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": 1,
+        "commands_changes": {}
+      }
+    ]
+  },
+  {
+    "id": "3ea422fe9af3b0d790865fd25c8343387a9f29dd",
+    "individual_note": true,
+    "resolvable": false,
+    "notes": [
+      {
+        "id": 6094,
+        "type": null,
+        "body": "canceled the automatic merge",
+        "author": {
+          "id": 25,
+          "username": "alice",
+          "name": "Alice Example",
+          "state": "active",
+          "locked": false,
+          "web_url": "https://gitlab.example.com/alice"
+        },
+        "created_at": "2026-12-02T19:39:45.752-08:00",
+        "updated_at": "2026-12-02T19:39:45.759-08:00",
+        "system": true,
+        "noteable_id": 485,
+        "noteable_type": "MergeRequest",
+        "project_id": 294,
+        "resolvable": false,
+        "confidential": false,
+        "internal": false,
+        "imported": false,
+        "imported_from": "none",
+        "noteable_iid": 1,
+        "commands_changes": {}
+      }
+    ]
+  }
+]

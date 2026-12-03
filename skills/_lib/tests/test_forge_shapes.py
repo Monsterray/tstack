@@ -1,0 +1,262 @@
+"""Tests for what live GitHub and GitLab servers and the real gh and glab send:
+newlines on stdin, header blocks, paginated output, error lines, commit statuses.
+The `real_*` fixtures are real responses with the names scrubbed."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+
+import fakes  # noqa: E402
+import forge  # noqa: E402
+from fakes import Cli, fixture, fixture_json, reply  # noqa: E402
+from test_forge import BASE_SHA, SHA, Quiet, api, github, github_cli, glab, gitlab, gitlab_cli  # noqa: E402
+
+REAL = forge.GitLab(forge.Repo("gitlab", "gitlab.example.com", "alice/tstack-sandbox"))
+PROJECT = "projects/alice%2Ftstack-sandbox"
+REAL_HEAD = "7b3e1633e6c5cdec178f49fe4cef26b9995a38c8"
+REAL_BASE = "dcf8e93d28c1e16f3c49b5e601b8b6c3ef3ce1bd"
+
+
+def real_headers(text: str) -> str:
+    """The layout glab prints with --include: the status line ends with LF, every
+    header with CRLF, and the blank line is CRLF. (The fixture is stored with LF.)"""
+    head, _, body = text.partition("\n\n")
+    status, _, headers = head.partition("\n")
+    return status + "\n" + "\r\n".join(headers.split("\n")) + "\r\n\r\n" + body
+
+
+def real_gitlab_cli(jobs: str | None = None, statuses: str | None = None) -> Cli:
+    cli = Cli()
+    cli.on(glab(f"{PROJECT}/merge_requests/1"), reply(fixture("gitlab/real_mr.json")))
+    cli.on(glab(f"{PROJECT}/merge_requests/1/discussions?per_page=100"), reply(fixture("gitlab/real_discussions.json")))
+    cli.on(glab(f"{PROJECT}/merge_requests/1/pipelines"), reply(fixture("gitlab/real_pipelines.json")))
+    cli.on(glab(f"{PROJECT}/repository/branches/main"), reply(fixture("gitlab/real_branch.json")))
+    cli.on(
+        glab(f"{PROJECT}/repository/compare?from={REAL_HEAD}&to={REAL_BASE}"), reply(fixture("gitlab/real_compare.json")),
+    )
+    cli.on(glab("projects/294/pipelines/286/jobs?per_page=100"), reply(jobs or fixture("gitlab/real_jobs.json")))
+    cli.on(glab(f"projects/294/repository/commits/{REAL_HEAD}/statuses?per_page=100"), reply(statuses or "[]"))
+    cli.on(glab("user"), reply(fixture("gitlab/real_user.json")))
+    return cli
+
+
+class StdinTests(unittest.TestCase):
+    def test_run_sends_lf_bodies_as_utf8_bytes(self) -> None:
+        seen: list[object] = []
+
+        def fake(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            seen.append(kwargs.get("input"))
+            return subprocess.CompletedProcess(argv, 0, b"ok\r\n", b"")
+
+        with mock.patch("subprocess.run", fake):
+            proc = forge.run(["gh"], input_text="a\nb é\n")
+        self.assertEqual(seen, [b"a\nb \xc3\xa9\n"])
+        self.assertEqual(proc.stdout, "ok\n")
+
+    def test_the_child_gets_no_carriage_return_on_any_os(self) -> None:
+        code = "import sys; print(repr(sys.stdin.buffer.read()))"
+        proc = forge.run([sys.executable, "-c", code], input_text="a\nb\n")
+        self.assertEqual(proc.stdout.strip(), repr(b"a\nb\n"))
+
+    def test_create_and_comment_bodies_reach_the_child_without_cr(self) -> None:
+        cli = Cli().on(("gh", "pr"), reply("https://github.com/acme/widgets/pull/9\n"))
+        with fakes.installed(cli):
+            github().create("t", "one\ntwo\n", None, None, False)
+            github().comment(9, "x\ny\n")
+        self.assertEqual(cli.raw_inputs, [b"one\ntwo\n", b"x\ny\n"])
+
+    def test_gitlab_json_bodies_are_bytes_too(self) -> None:
+        cli = Cli().on(glab(f"{PROJECT}/merge_requests/1/notes", "-X", "POST"), reply('{"id": 5}'))
+        cli.on(glab(f"{PROJECT}/merge_requests/1"), reply(fixture("gitlab/real_mr.json")))
+        with fakes.installed(cli):
+            REAL.comment(1, "x\ny")
+        self.assertEqual(json.loads(cli.raw_inputs[0]), {"body": "x\ny"})
+
+
+class PartialTests(Quiet):
+    def test_graphql_view_is_not_partial(self) -> None:
+        with fakes.installed(github_cli()):
+            self.assertIs(github().view(42)["partial"], False)
+
+    def test_rest_fallback_is_partial(self) -> None:
+        cli = github_cli()
+        cli.handlers.insert(0, (api("graphql"), reply(stderr="gh: API rate limit exceeded (HTTP 403)", code=1)))
+        with fakes.installed(cli):
+            self.assertIs(github().view(42)["partial"], True)
+
+    def test_gitlab_view_is_not_partial(self) -> None:
+        with fakes.installed(gitlab_cli()):
+            self.assertIs(gitlab().view(42)["partial"], False)
+
+
+class BehindByTests(Quiet):
+    def view(self, cli: Cli, *args: str) -> dict:
+        out = io.StringIO()
+        with fakes.installed(cli), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(forge.main(["view", "42", *args]), 0)
+        return json.loads(out.getvalue())
+
+    def test_github_view_reports_the_count(self) -> None:
+        cli = github_cli()
+        data = self.view(cli, "--repo", "acme/widgets", "--forge", "github")
+        self.assertEqual(data["behind_by"], 3)
+        self.assertEqual(cli.count("gh", "api", f"repos/acme/widgets/compare/{BASE_SHA}...{SHA}"), 1)
+
+    def test_gitlab_view_reports_the_count(self) -> None:
+        cli = gitlab_cli()
+        data = self.view(cli, "--repo", "acme/widgets", "--forge", "gitlab")
+        self.assertEqual(data["behind_by"], 3)
+        self.assertEqual(sum("repository/compare" in c[2] for c in cli.calls), 1)
+
+    def test_real_gitlab_view_reports_the_count(self) -> None:
+        out = io.StringIO()
+        with fakes.installed(real_gitlab_cli()), contextlib.redirect_stdout(out):
+            code = forge.main(["view", "1", "--repo", "gitlab.example.com/alice/tstack-sandbox", "--forge", "gitlab"])
+        data = json.loads(out.getvalue())
+        self.assertEqual((code, data["behind_by"], data["partial"]), (0, 1, False))
+        # detailed_merge_status is `checking` in this response, so the state is not BEHIND
+        self.assertEqual((data["head"], data["merge_state"]), (REAL_HEAD, "UNKNOWN"))
+
+    def test_unknown_when_the_compare_fails_or_the_pr_is_not_open(self) -> None:
+        cli = github_cli()
+        cli.handlers.insert(0, (api(f"repos/acme/widgets/compare/{BASE_SHA}...{SHA}"), reply(stderr="gh: Not Found (HTTP 404)", code=1)))
+        self.assertIsNone(self.view(cli, "--repo", "acme/widgets", "--forge", "github")["behind_by"])
+        self.assertIsNone(forge.behind_by(github(), {"state": "merged", "base_sha": BASE_SHA, "head": SHA}))
+        self.assertIsNone(forge.behind_by(github(), {"state": "open", "base_sha": None, "head": SHA}))
+
+
+class ExternalStatusTests(Quiet):
+    def checks(self, job_status: str = "pending") -> dict:
+        jobs = fixture_json("gitlab/real_jobs.json")
+        jobs[0]["status"] = job_status
+        statuses = fixture("gitlab/statuses.json")
+        with fakes.installed(real_gitlab_cli(json.dumps(jobs), statuses)):
+            return REAL.checks(1)
+
+    def test_statuses_join_the_jobs(self) -> None:
+        checks = self.checks()
+        self.assertEqual(
+            {n: c["bucket"] for n, c in checks.items()},
+            {"test": "pending", "ext-check": "fail", "ext-deploy": "pending", "ext-lint": "cancel"},
+        )
+        self.assertEqual(checks["ext-check"]["link"], "https://ci.example.com/build/17")
+
+    def test_a_job_and_a_status_with_one_name_count_once(self) -> None:
+        # the fixture has a `success` status named `test`; the job (pending) wins
+        self.assertEqual(self.checks("pending")["test"]["bucket"], "pending")
+
+    def test_a_failed_status_beats_a_pending_job(self) -> None:
+        self.assertEqual(forge.rollup(self.checks("pending")), "fail")
+
+    def test_without_statuses_nothing_changes(self) -> None:
+        with fakes.installed(real_gitlab_cli()):
+            self.assertEqual({n: c["bucket"] for n, c in REAL.checks(1).items()}, {"test": "cancel"})
+
+    def test_an_allowed_failure_status_passes(self) -> None:
+        statuses = fixture_json("gitlab/statuses.json")
+        statuses[1]["allow_failure"] = True
+        with fakes.installed(real_gitlab_cli(statuses=json.dumps(statuses))):
+            self.assertEqual(REAL.checks(1)["ext-check"]["bucket"], "pass")
+
+
+class Http429Tests(unittest.TestCase):
+    def proc(self, stderr: str, stdout: str = "") -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess([], 1, stdout, stderr)
+
+    def test_the_forms_glab_prints(self) -> None:
+        for stderr in ("glab: 429 Too Many Requests (HTTP 429)", "glab: HTTP 429", "HTTP 429"):
+            with self.subTest(stderr=stderr):
+                self.assertTrue(forge.is_429(self.proc(stderr)))
+        self.assertTrue(forge.is_429(self.proc("", "HTTP/2.0 429 Too Many Requests\n\n")))
+
+    def test_other_errors_and_paths_with_429_do_not_match(self) -> None:
+        for stderr in (
+            "glab: 404 Not found (HTTP 404)", "glab: 401 Unauthorized (HTTP 401)", "glab: HTTP 404",
+            "glab: 404 Not Found for projects/429 (HTTP 404)", "glab: HTTP 4290", "glab: 404 Not Found: /merge_requests/429",
+        ):
+            with self.subTest(stderr=stderr):
+                self.assertFalse(forge.is_429(self.proc(stderr)))
+
+
+class RealGlabShapeTests(Quiet):
+    def rate(self, text: str) -> dict:
+        cli = Cli().on(glab("projects/acme%2Fwidgets", "--include"), reply(text))
+        with fakes.installed(cli):
+            return gitlab().rate()
+
+    def test_rate_reads_the_real_header_layout(self) -> None:
+        text = real_headers(fixture("gitlab/real_project_include.txt"))
+        self.assertIn("OK\nCache-Control", text)
+        self.assertIn("\r\n\r\n{", text)
+        self.assertEqual(self.rate(text), {"forge": "gitlab", "host": "gitlab.example.com", "limited": False})
+
+    def test_rate_reads_limit_headers_in_the_real_layout(self) -> None:
+        text = real_headers(fixture("gitlab/project_headers.txt"))
+        self.assertEqual(self.rate(text), self.rate(fixture("gitlab/project_headers.txt")))
+        self.assertEqual(self.rate(text)["remaining"], 10)
+
+    def test_a_429_in_the_real_layout(self) -> None:
+        text = real_headers("HTTP/2.0 429 Too Many Requests\nRetry-After: 30\nRatelimit-Limit: 2000\n\n{}")
+        cli = Cli().on(glab("projects/acme%2Fwidgets", "--include"), reply(text, stderr="glab: HTTP 429", code=1))
+        with fakes.installed(cli):
+            rate = gitlab().rate()
+        self.assertEqual((rate["limited"], rate["remaining"], rate["retry_after"], rate["limit"]), (True, 0, 30, 2000))
+        self.assertEqual(cli.count("glab"), 1)
+
+    def test_paginate_output_ends_with_an_empty_page(self) -> None:
+        text = fixture("gitlab/real_paginate_trailing_empty.txt")
+        self.assertTrue(text.rstrip().endswith("][]"))
+        self.assertEqual([len(page) for page in forge.json_stream(text)], [1, 1, 0])
+        self.assertEqual([c["short_id"] for c in forge.json_values(text)], ["da4c93df", "18bb8e8a"])
+
+    def test_an_empty_last_page_after_several_pages(self) -> None:
+        jobs = fixture_json("gitlab/real_jobs.json")
+        text = json.dumps(jobs) + json.dumps(jobs) + "[]\n"
+        self.assertEqual(len(forge.json_values(text)), 2 * len(jobs))
+        cli = Cli().on(glab("projects/294/pipelines/286/jobs?per_page=100"), reply(text))
+        with fakes.installed(cli):
+            self.assertEqual(len(REAL.get("projects/294/pipelines/286/jobs", paginate=True)), 2 * len(jobs))
+
+    def test_every_page_empty_is_an_empty_list(self) -> None:
+        self.assertEqual(forge.json_values("[][]"), [])
+
+    def test_real_error_lines_are_the_message(self) -> None:
+        for line in ("glab: 404 Not found (HTTP 404)", "glab: 401 Unauthorized (HTTP 401)", "glab: HTTP 404"):
+            with self.subTest(line=line):
+                cli = Cli().on(("glab",), reply(stdout='{"message":"x"}', stderr=line + "\n", code=1))
+                with fakes.installed(cli), self.assertRaises(forge.ForgeError) as caught:
+                    gitlab().get("user")
+                self.assertEqual(str(caught.exception), line)
+                self.assertFalse(caught.exception.transient)
+                self.assertEqual(cli.count("glab"), 1)
+
+    def test_a_bare_429_is_retried_as_transient(self) -> None:
+        answers = [reply(stderr="glab: HTTP 429", code=1), reply("{}")]
+        cli = Cli().on(("glab",), lambda _a, _i: answers.pop(0))
+        with fakes.installed(cli):
+            self.assertEqual(gitlab().get("user"), {})
+        self.assertEqual(cli.count("glab"), 2)
+
+    def test_the_real_merge_request_and_discussions_normalize(self) -> None:
+        with fakes.installed(real_gitlab_cli()):
+            cr = REAL.view(1)
+        self.assertEqual((cr["author"], cr["viewer"], cr["state"], cr["base"]), ("alice", "alice", "open", "main"))
+        self.assertEqual((cr["head"], cr["base_sha"], cr["is_cross_repo"]), (REAL_HEAD, REAL_BASE, False))
+        self.assertEqual(len(cr["threads"]), 1)
+        self.assertEqual(len(cr["threads"][0]["comments"]), 2)
+        self.assertEqual(len(cr["comments"]), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

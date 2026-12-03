@@ -48,10 +48,19 @@ A change request is a dict with these keys:
   threads        id, path, line, resolved, comments
   unresolved     the URL of the first comment of each unresolved thread
   cursor         the newest created time seen, for `view --since`
+  partial        false; true only for the GitHub REST fallback (see below)
+  behind_by      commits the head is behind the base, or null (set by `view`)
 
 Checks are dicts of name, bucket (pass, fail, cancel, pending, skipping), link
 and description. On GitHub they are the check runs and statuses of the head. On
-GitLab they are the jobs of the head pipeline.
+GitLab they are the jobs of the head pipeline and the external commit statuses of
+the head.
+
+`view` adds two keys: `partial` (false, except when GitHub's GraphQL limit was
+used up and the REST fallback read the PR without comments or threads) and
+`behind_by` (commits on the base branch that the head lacks; null if unknown).
+GitHub's merge_state is BEHIND only when the base requires up-to-date branches,
+and GitLab's only with the fast-forward merge method, so read `behind_by`.
 """
 
 from __future__ import annotations
@@ -170,11 +179,16 @@ def describe(args: list[str]) -> str:
 
 def is_429(proc: subprocess.CompletedProcess[str]) -> bool:
     """True when the call got an HTTP 429: the status line of `--include` output
-    (`HTTP/2.0 429 ...`) or glab's `(HTTP 429)` on stderr, not any "429" in a path."""
+    (`HTTP/2.0 429 ...`) or glab's `(HTTP 429)` or bare `glab: HTTP 429` on stderr, not any "429" in a path."""
     lines = proc.stdout.lstrip().splitlines()
-    return bool(
-        (lines and re.match(r"HTTP/\S+ 429\b", lines[0])) or re.search(r"\(HTTP 429\)", proc.stderr)
-    )
+    return bool((lines and re.match(r"HTTP/\S+ 429\b", lines[0])) or re.search(r"\bHTTP 429\b", proc.stderr))
+
+
+def text_of(data: bytes | str) -> str:
+    """UTF-8 text with universal newlines, as `text=True` would give."""
+    if isinstance(data, bytes):
+        data = data.decode("utf-8", errors="replace")
+    return data.replace("\r\n", "\n")
 
 
 def run(
@@ -186,9 +200,11 @@ def run(
     delay = 2
     for attempt in range(5):
         try:
+            # Bytes in and out: text mode would turn \n in a body into \r\n on Windows.
             proc = subprocess.run(
-                args, capture_output=True, text=True, encoding="utf-8", errors="replace", input=input_text, cwd=cwd,
+                args, capture_output=True, input=input_text.encode("utf-8") if input_text is not None else None, cwd=cwd,
             )
+            proc.stdout, proc.stderr = text_of(proc.stdout), text_of(proc.stderr)
         except FileNotFoundError:
             raise ToolMissing(f"{args[0]} is not installed or not on PATH")
         transient = proc.returncode != 0 and bool(TRANSIENT.search(proc.stderr))
@@ -578,6 +594,7 @@ class GitHub(Forge):
             "comments": [github_comment(c) for c in pr["comments"]["nodes"]],
             "reviews": reviews, "threads": threads,
             "unresolved": [t["comments"][0]["url"] for t in threads if not t["resolved"] and t["comments"]],
+            "partial": False,
         }
         cr["cursor"] = newest(cr, None)
         return cr
@@ -650,7 +667,8 @@ class GitHub(Forge):
             try:
                 names.update(read(json.loads(self.api([path]).stdout)))
             except ForgeError as error:
-                if "HTTP 404" not in str(error):  # 404 means no protection, which is normal
+                # 404 means no protection, 403 that the plan has none (free private repo): both normal
+                if not re.search(r"HTTP (403|404)", str(error)):
                     log(f"could not read required checks from {path}: {error}")
         return names
 
@@ -802,6 +820,7 @@ class GitLab(Forge):
             "merge_state": merge_state, "mergeability": MERGEABILITY.get(merge_state, "unknown"),
             "comments": comments, "reviews": [], "threads": threads,
             "unresolved": [t["comments"][0]["url"] for t in threads if not t["resolved"]],
+            "partial": False,
         }
         cr["cursor"] = newest(cr, None)
         return cr
@@ -821,6 +840,17 @@ class GitLab(Forge):
             if bucket == "fail" and job.get("allow_failure"):
                 bucket = "pass"
             rows.append({"name": job["name"], "bucket": bucket, "link": job.get("web_url") or "", "description": job["status"]})
+        # External statuses (Jenkins and other CI) are not jobs of the pipeline.
+        names = {r["name"] for r in rows}
+        for status in self.get(f"{owner}/repository/commits/{pipeline['sha']}/statuses", paginate=True):
+            bucket = job_bucket(status["status"])
+            if bucket == "fail" and status.get("allow_failure"):
+                bucket = "pass"
+            if status["name"] not in names:
+                rows.append({
+                    "name": status["name"], "bucket": bucket, "link": status.get("target_url") or "",
+                    "description": status["status"],
+                })
         # A pipeline can fail without a failed job, for example a failed child pipeline.
         if pipeline["status"] in ("failed", "canceled") and not any(r["bucket"] in ("fail", "cancel") for r in rows):
             rows.append({
@@ -955,6 +985,7 @@ def command(args: argparse.Namespace) -> Any:
         forge, number = locate(args.cr, args.repo, args.forge, args.path)
     if args.command == "view":
         cr = forge.view(number)
+        cr["behind_by"] = behind_by(forge, cr)
         if args.since:
             cr["new_comments"] = new_comments(cr, args.since)
             cr["cursor"] = newest(cr, args.since)
@@ -976,6 +1007,16 @@ def command(args: argparse.Namespace) -> Any:
             return {"files": forge.compare(args.old, args.new)}
         return forge.touched(number)
     return forge.rate()
+
+
+def behind_by(forge: Forge, cr: Json) -> int | None:
+    """One extra call: how far the head is behind the base, None when unknown."""
+    if cr["state"] != "open" or not cr.get("base_sha"):
+        return None
+    try:
+        return forge.behind_by(cr["base_sha"], cr["head"])
+    except ForgeError:
+        return None
 
 
 def checks_summary(forge: Forge, number: int, cr: Json | None = None) -> Json:
