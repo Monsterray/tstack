@@ -63,7 +63,9 @@ route comes from `config.py get routes` for the reviewer's model (`codex`,
 `gemini`, or `claude-subagent`), else the first that applies: for an OpenAI
 model, run `codex exec -m <model> -c model_reasoning_effort="high" -s read-only
 "<brief>"`; for a Google model, run `gemini -m <model> --approval-mode plan -p
-"<brief>"`; for a Claude model, use a native subagent and keep its ID. In
+"<brief>"`; for a Claude model, use a native subagent and keep its ID. If
+`codex` is not on PATH, the Codex desktop app ships one (on Windows,
+`%LOCALAPPDATA%\OpenAI\Codex\bin\<build>\codex.exe`). In
 Claude Code, use a custom subagent only if it is set up to run the reviewer's
 model. If no route runs it, report the blocker. Do not substitute a model.
 

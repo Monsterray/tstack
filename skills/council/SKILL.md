@@ -29,7 +29,8 @@ that applies:
    `delegate_task` to start one delegate per model in parallel.
 2. For OpenAI models, run the Codex CLI with the member's model and effort:
    `codex exec -m <model> -c model_reasoning_effort="high" -s read-only
-   "<request and context>"`.
+   "<request and context>"`. If `codex` is not on PATH, the Codex desktop app
+   ships one (on Windows, `%LOCALAPPDATA%\OpenAI\Codex\bin\<build>\codex.exe`).
 3. For Google models, run the Gemini CLI: `gemini -m <model>
    --approval-mode plan -p "<request and context>"`. Plan mode keeps it
    read-only.

@@ -8,6 +8,9 @@ green once pushed. Both suites pass locally on Python 3.10, 3.12 and 3.14.
 M5: live smoke tests ran on a GitHub and a self-hosted GitLab sandbox (GitLab
 18.11, no runner, so checks were exercised with commit statuses; GitHub
 auto-merge is not testable on a free private repo). The fixes landed.
+M6: the skills are installed on the author's workstation and both branches
+are merged into `main`. The `codex exec` route ran live (Codex desktop app's
+bundled CLI on Windows); the `gemini` route is still unrun.
 Deviations: `merge_state` stays in GitHub's words (`CLEAN`, `BEHIND`, `DIRTY`,
 `BLOCKED`) with a separate `mergeability`; GitLab has no required checks, so all
 jobs count; with no `--repo`, GitLab resolves the repo from the push remote.
