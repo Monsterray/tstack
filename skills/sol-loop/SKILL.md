@@ -9,6 +9,12 @@ This is a workflow for making your code changes more correct before (or
 sometimes after) filing a pull request. tl;dr - use OpenAI's GPT Sol to review
 your code in a loop.
 
+"PR" here also means a GitLab merge request (MR). "Sol" below means the
+reviewer from `python <skill-dir>/../_lib/config.py get reviewer.model`
+(`<skill-dir>` is the directory of this SKILL.md; use the absolute path). The
+default is GPT Sol. Forge commands run as `python <skill-dir>/../_lib/forge.py
+...`.
+
 Make the most minimal possible changes to appease the Sol reviewers. Be careful
 of scope creep and don't be scared to push back.
 
@@ -32,9 +38,9 @@ Otherwise stop and ask.
 
 Find the base after `git fetch origin`:
 
-- PR: `gh pr view <n> --json baseRefName,headRefOid`. Check out the branch
+- PR: `forge.py view <n>` gives `base` and `head`. Check out the branch
   only if clean. Confirm `HEAD` is the PR head, or ahead only by this
-  change. Base: `git merge-base HEAD origin/<baseRefName>`.
+  change. Base: `git merge-base HEAD origin/<base>`.
 - Local: `git merge-base HEAD origin/<default-branch>`. No remote: a base
   the user names, or `HEAD` for uncommitted changes only.
 
@@ -52,10 +58,13 @@ only if exposed. Use `delegate_task` every round (`role: "review"`,
 `childThreadId` is storage, not the next target. Do not use
 `t3_thread_send`, `create_threads`, or `t3_thread_launch` for review.
 
-If T3 tools are not listed, try one direct capability call. Outside T3, use
-a native Sol subagent and keep its ID. In Claude Code, use a custom subagent
-only if it is set up to run Sol. If no route runs Sol, report the blocker. Do
-not substitute a model.
+If T3 tools are not listed, try one direct capability call. Outside T3, the
+route comes from `config.py get routes` for the reviewer's model (`codex` or
+`claude-subagent`), else the first that applies: for an OpenAI model, run
+`codex exec --sandbox read-only "<brief>"`; for a
+Claude model, use a native subagent and keep its ID. In Claude Code, use a
+custom subagent only if it is set up to run the reviewer's model. If no route
+runs it, report the blocker. Do not substitute a model.
 
 Do not edit scoped files while review runs. Wait for the notice. Do not
 poll or start a second reviewer. Timeout, error, or no reply is not
@@ -95,7 +104,8 @@ review grew the diff, cut first. Do not agree just to end the loop.
 
 Start one only if budget remains and a blocker or should is open, behavior code
 changed, or approval does not cover the current behavior diff. Use a fresh
-`delegate_task` in T3, or follow up the saved native ID. Send the round 1 brief,
+`delegate_task` in T3, a fresh `codex exec`, or a follow-up to the saved native
+ID. Send the round 1 brief,
 the ledger (`fixed:` / `disagree:` / `declined:` + evidence), the same base
 diff, and the change since last round. Tell Sol: open ids and changed code only.
 Mark each old id `resolved` or `still open: <reason>`.

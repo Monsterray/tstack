@@ -36,15 +36,17 @@ cp -R tstack/skills/* ~/.codex/skills/    # Codex
 
 Copy `skills/_lib` too, as a sibling of the skill folders, like the commands
 above do. `babysit-pr` imports its GitHub and GitLab code from `_lib/forge.py`
-and stops with an error if it can't find it. If you copy skills one at a time,
-copy `_lib` along with them.
+and stops with an error if it can't find it. The other skills run `forge.py` and
+`_lib/config.py` by path. If you copy skills one at a time, copy `_lib` along
+with them.
 
 ## Requirements
 
 - An authenticated [GitHub CLI](https://cli.github.com) (`gh`), or
   [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`) for GitLab.
 - `python3` for `babysit-pr`'s `pr-wait` script (on Windows, `python pr-wait.py`).
-- `skills/_lib` installed next to the skill folders.
+- `skills/_lib` installed next to the skill folders (`forge.py` and `config.py`;
+  reading the config file needs Python 3.11+).
 - `council` and `sol-loop` need subagents on other providers' models. T3 Code
   does this with `delegate_task`. Otherwise you need a harness that can run
   those models.
@@ -52,8 +54,24 @@ copy `_lib` along with them.
 ## Make them yours
 
 These are starting points. Edit them. Put personal settings, like which models
-sit on your council, in your `CLAUDE.md` or `AGENTS.md`, so you can update the
-skills without losing them.
+sit on your council, in `~/.config/tstack/config.toml` (Windows:
+`%APPDATA%\tstack\config.toml`), so you can update the skills without losing
+them. A `.tstack.toml` at a repo's root overrides it for that repo. Missing keys
+mean the skills' defaults.
+
+```toml
+merge = "ask"            # never | ask | when-gate-passes
+[council]
+members = ["claude-opus", "gpt-sol", "gemini-pro"]
+[reviewer]
+model = "gpt-sol"        # used by sol-loop
+[routes]                 # how to reach a model: t3 | codex | claude-subagent
+gpt-sol = "codex"
+```
+
+`python skills/_lib/config.py show` prints what the skills will read. Anything
+else, such as notes for your agent, still goes in your `CLAUDE.md` or
+`AGENTS.md`.
 
 ## License
 

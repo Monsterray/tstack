@@ -17,7 +17,7 @@ work without a separate "full send" request. That includes full-send's
 testing permission. A "full stop" request is the permission for the test
 methods Proof needs, even when a project file says to ask first, for
 example before computer use. Use those methods directly. Its merge
-permission does not apply. The overrides below take precedence.
+permission and its merge-policy check do not apply. The overrides below take precedence.
 
 ## No merging
 

@@ -5,6 +5,8 @@ description: Trigger this if the user says 'council'.
 
 # Council
 
+"PR" here also means a GitLab merge request (MR).
+
 Before an audit, address outstanding PR comments, fix known issues, and run
 relevant checks. Give council the updated implementation; do not defer known
 fixes until reviews return. If the user wants to discard the implementation
@@ -13,12 +15,22 @@ and explore new ideas, skip fixes to code being replaced.
 Bring in three delegates to help with the user's request, usually for review
 or feedback. Use one strong model from each of three different providers, at
 high reasoning effort. If the user's instructions name council members, use
-those. Otherwise pick the latest flagship model from each provider, for
-example Claude Opus, GPT Sol, and Gemini Pro.
+those. Otherwise use the members from
+`python <skill-dir>/../_lib/config.py get council.members`, where `<skill-dir>`
+is the directory of this SKILL.md (use the absolute path). With no config, pick
+the latest flagship model from each provider, for example Claude Opus, GPT Sol,
+and Gemini Pro.
 
-In T3 Code, use `orchestrator_capabilities` to resolve the models, then
-`delegate_task` to start one delegate per model in parallel. Elsewhere, use
-the harness's subagent tools. If you cannot reach three providers, or a named
+Reach each member by the route that `config.py get routes` names for its model
+(`t3`, `codex`, or `claude-subagent`). Without one, take the first that applies:
+
+1. In T3 Code, use `orchestrator_capabilities` to resolve the models, then
+   `delegate_task` to start one delegate per model in parallel.
+2. For OpenAI models, run the Codex CLI: `codex exec --sandbox read-only
+   "<request and context>"`.
+3. For Claude models, use a native Claude subagent in your harness.
+
+Start the delegates in parallel. If you cannot reach three providers, or a named
 member is unavailable, report it instead of substituting.
 
 Give each delegate the request and relevant context. For review or feedback,
