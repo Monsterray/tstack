@@ -44,20 +44,21 @@ with them.
 
 - An authenticated [GitHub CLI](https://cli.github.com) (`gh`), or
   [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`) for GitLab.
-- `python3` for `babysit-pr`'s `pr-wait` script (on Windows, `python pr-wait.py`).
+- `python3` for `babysit-pr`'s `pr-wait` script and the `_lib` scripts (on
+  Windows, `python` or `py -3`).
 - `skills/_lib` installed next to the skill folders (`forge.py` and `config.py`;
   reading the config file needs Python 3.11+).
 - `council` and `sol-loop` need subagents on other providers' models. T3 Code
-  does this with `delegate_task`. Otherwise you need a harness that can run
-  those models.
+  does this with `delegate_task`. Otherwise they run the `codex` or `gemini`
+  CLI, or a native Claude subagent.
 
 ## Make them yours
 
 These are starting points. Edit them. Put personal settings, like which models
 sit on your council, in `~/.config/tstack/config.toml` (Windows:
 `%APPDATA%\tstack\config.toml`), so you can update the skills without losing
-them. A `.tstack.toml` at a repo's root overrides it for that repo. Missing keys
-mean the skills' defaults.
+them. A `.tstack.toml` at a repo's root overrides it for that repo, but it can
+only make `merge` stricter. Missing keys mean the skills' defaults.
 
 ```toml
 merge = "ask"            # never | ask | when-gate-passes
@@ -65,11 +66,11 @@ merge = "ask"            # never | ask | when-gate-passes
 members = ["claude-opus", "gpt-sol", "gemini-pro"]
 [reviewer]
 model = "gpt-sol"        # used by sol-loop
-[routes]                 # how to reach a model: t3 | codex | claude-subagent
+[routes]                 # how to reach a model: t3 | codex | claude-subagent | gemini
 gpt-sol = "codex"
 ```
 
-`python skills/_lib/config.py show` prints what the skills will read. Anything
+`python3 skills/_lib/config.py show` prints what the skills will read. Anything
 else, such as notes for your agent, still goes in your `CLAUDE.md` or
 `AGENTS.md`.
 

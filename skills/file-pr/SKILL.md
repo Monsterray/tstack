@@ -6,8 +6,9 @@ description: File a concise pull request. Use when the user asks to file, open, 
 # File PR
 
 "PR" here also means a GitLab merge request (MR). Forge commands run as
-`python <skill-dir>/../_lib/forge.py ...`, where `<skill-dir>` is the directory
-of this SKILL.md (use the absolute path).
+`python3 <skill-dir>/../_lib/forge.py ...`, where `<skill-dir>` is the directory
+of this SKILL.md (use the absolute path). On Windows, write `python` (or
+`py -3`) for `python3`.
 
 Before filing, check whether a PR for this branch already exists. Review the
 diff locally against the base branch (usually `origin/main`) to make sure its
@@ -53,12 +54,13 @@ Open a real PR rather than a draft so review bots run. Write the description to
 a file, then:
 
 ```bash
-python <skill-dir>/../_lib/forge.py create --title "<title>" --body-file <file>
+python3 <skill-dir>/../_lib/forge.py create --title "<title>" --body-file <file>
 ```
 
 Push the branch first. By hand this is `gh pr create` on GitHub and
-`glab mr create` on GitLab; the command above picks the forge for you. If `gh pr create` fails
-because the GraphQL rate limit is used up, open it through REST with
+`glab mr create` on GitLab; the command above picks the forge for you. If
+`gh pr create` fails because the GraphQL rate limit is used up, open it through
+REST with
 `gh api repos/<owner>/<repo>/pulls -f title=... -f head=... -f base=... -F body=@<file>`.
 If the user also asked to babysit it, continue with the `babysit-pr` skill.
 

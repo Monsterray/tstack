@@ -16,19 +16,24 @@ Bring in three delegates to help with the user's request, usually for review
 or feedback. Use one strong model from each of three different providers, at
 high reasoning effort. If the user's instructions name council members, use
 those. Otherwise use the members from
-`python <skill-dir>/../_lib/config.py get council.members`, where `<skill-dir>`
-is the directory of this SKILL.md (use the absolute path). With no config, pick
-the latest flagship model from each provider, for example Claude Opus, GPT Sol,
-and Gemini Pro.
+`python3 <skill-dir>/../_lib/config.py get council.members`, where `<skill-dir>`
+is the directory of this SKILL.md (use the absolute path). On Windows, write
+`python` (or `py -3`) for `python3`. The defaults are the latest flagship model
+from each provider, for example Claude Opus, GPT Sol, and Gemini Pro.
 
 Reach each member by the route that `config.py get routes` names for its model
-(`t3`, `codex`, or `claude-subagent`). Without one, take the first that applies:
+(`t3`, `codex`, `claude-subagent`, or `gemini`). Without one, take the first
+that applies:
 
 1. In T3 Code, use `orchestrator_capabilities` to resolve the models, then
    `delegate_task` to start one delegate per model in parallel.
-2. For OpenAI models, run the Codex CLI: `codex exec --sandbox read-only
+2. For OpenAI models, run the Codex CLI with the member's model and effort:
+   `codex exec -m <model> -c model_reasoning_effort="high" -s read-only
    "<request and context>"`.
-3. For Claude models, use a native Claude subagent in your harness.
+3. For Google models, run the Gemini CLI: `gemini -m <model>
+   --approval-mode plan -p "<request and context>"`. Plan mode keeps it
+   read-only.
+4. For Claude models, use a native Claude subagent in your harness.
 
 Start the delegates in parallel. If you cannot reach three providers, or a named
 member is unavailable, report it instead of substituting.

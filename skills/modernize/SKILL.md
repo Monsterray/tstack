@@ -11,9 +11,9 @@ Modernize the idea, not just the branch. A clean rebase does not prove that the
 PR still belongs in the product.
 
 "PR" here also means a GitLab merge request (MR). Read one with
-`python <skill-dir>/../_lib/forge.py view <pr>`, where `<skill-dir>` is the
-directory of this SKILL.md (use the absolute path). It works on GitHub and
-GitLab.
+`python3 <skill-dir>/../_lib/forge.py view <pr>`, where `<skill-dir>` is the
+directory of this SKILL.md (use the absolute path). On Windows, write `python`
+(or `py -3`) for `python3`. It works on GitHub and GitLab.
 
 ## Guardrails
 
@@ -34,8 +34,10 @@ GitLab.
 ## Establish the PR's intent
 
 Resolve the PR with `forge.py view` and record its URL, state, base, head
-repository and branch, current head SHA, author, checks, and review state. Read the title, body, linked
-issues, commits, review threads, and complete diff. State the smallest coherent
+repository and branch (`head_repo`, `head_ref`, and `is_cross_repo`), current
+head SHA, author, checks, and review state. GitLab has no review states, so
+`reviews` is empty there. Read the title, body, linked issues, commits, review
+threads, and complete diff. State the smallest coherent
 goal the PR was trying to accomplish before judging its implementation.
 
 Fetch the latest remote base and PR head. Use the PR's actual base branch,

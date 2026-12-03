@@ -9,10 +9,11 @@ Many repos have AI review bots. They're helpful, even if they are not always
 right.
 
 "PR" here also means a GitLab merge request (MR), and "checks" means GitLab
-pipeline jobs. Read a PR with `python <skill-dir>/../_lib/forge.py view <pr>`,
+pipeline jobs. Read a PR with `python3 <skill-dir>/../_lib/forge.py view <pr>`,
 where `<skill-dir>` is the directory of this SKILL.md (use the absolute path).
-It works on GitHub and GitLab. Add `--repo [HOST/]owner/name` when the checkout
-does not say which repo, for example `gitlab.example.com/group/project`.
+On Windows, write `python` (or `py -3`) for `python3`. It works on GitHub and
+GitLab. Add `--repo [HOST/]owner/name` when the
+checkout does not say which repo, for example `gitlab.example.com/group/project`.
 
 ## Waiting
 
@@ -47,7 +48,7 @@ branch conflicts.
   call `unwatch_pull_request` first. A merge or close ends the watch on its
   own.
 - **"Stopped watching, could not read it"** usually means the rate limit
-  is used up. Run `python <skill-dir>/../_lib/forge.py rate` before you
+  is used up. Run `python3 <skill-dir>/../_lib/forge.py rate` before you
   watch again. If `remaining` is near 0, wait for `reset` with one background
   command, then watch again. Never watch again in a tight loop.
 
@@ -58,7 +59,8 @@ path). It runs the same on Windows, Linux, and macOS. On Unix, `scripts/pr-wait`
 is a shim for it.
 
 ```bash
-python <skill-dir>/scripts/pr-wait.py <pr> [--repo [HOST/]owner/name] [--until ready|green|any-change]
+python3 <skill-dir>/scripts/pr-wait.py <pr> [--repo [HOST/]owner/name] \
+  [--until ready|green|any-change]
 ```
 
 It prints one line per real event. It exits 0 when the `--until` condition is
@@ -132,11 +134,12 @@ user, and ask before closing the PR unless closure was explicitly authorized.
 
 If nothing has changed, stay quiet rather than posting filler comments. Stop
 when `pr-wait` exits 0, or with another watcher when the merge gate passes on
-the latest head. Merge only when the user explicitly requested it, or when
-`python <skill-dir>/../_lib/config.py get merge` prints `"when-gate-passes"`;
-with `"never"`, never merge. Otherwise report that the PR is ready. On GitLab,
-never turn on "merge when pipeline succeeds" or auto-merge unless you may merge.
-Right before a merge, run `git fetch` and
-check the PR again. Never merge when it is BEHIND or DIRTY, or when base commits
-that landed after the last green run touch this PR's files. Rebase, push, and
-wait for green again.
+the latest head. Merge only when the user explicitly requested it, and never
+when `python3 <skill-dir>/../_lib/config.py get merge` prints `"never"`.
+Otherwise report that the PR is ready. On GitLab, never turn on "merge when
+pipeline succeeds" or auto-merge unless you may merge. Before you call the PR
+ready, check that `forge.py view` shows `partial` false; if it is true, threads
+were not read, so wait for the rate-limit reset and view again. Right before a
+merge, run `git fetch` and check the PR again. Never merge when it is BEHIND or
+DIRTY, or when base commits that landed after the last green run touch this
+PR's files. Rebase, push, and wait for green again.

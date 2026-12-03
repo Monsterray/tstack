@@ -1,11 +1,17 @@
 # Plan: cross-platform tstack
 
 Fork of [t3dotgg/tstack](https://github.com/t3dotgg/tstack) at `11e37a7`
-(upstream remote: `upstream`). Status: M1 and M2 are done on `claude/forge-layer`, M3 on `claude/skill-texts`,
-pending review.
+(upstream remote: `upstream`). Status: M1 and M2 are done on
+`claude/forge-layer`, M3 on `claude/skill-texts`, pending review.
 Deviations: `merge_state` stays in GitHub's words (`CLEAN`, `BEHIND`, `DIRTY`,
 `BLOCKED`) with a separate `mergeability`; GitLab has no required checks, so all
 jobs count; with no `--repo`, GitLab resolves the repo from the push remote.
+M3 departures from the plan below: "PR" is kept and defined to cover MRs;
+`routes` is empty by default; a repo config can only tighten `merge`; there is
+no shared scrub command (`file-pr` and `leaving-pr-comments` give a generic text
+check instead, and a private scrub is a personal setting); the `force_push` and
+`issues` keys are dropped; a `gemini` CLI route is added; the local-llm route is
+left for phase 2.
 Known gap: a bare `-R owner/name` is always sent as github.com (or `$GH_HOST`); a user
 logged in only to a GitHub Enterprise host must set `GH_HOST` or pass `HOST/OWNER/NAME`.
 
@@ -60,7 +66,8 @@ instead of raw `gh` lines.
   `discussions` and `notes` APIs; `detailed_merge_status` maps to mergeability.
 - Commands: `forge.py view|checks|create|comment|resolve|compare|rate`, with
   JSON output and one event per line on stdout. The skills tell the agent to run
-  `python <skill-dir>/../_lib/forge.py ...` by absolute path.
+  `python3 <skill-dir>/../_lib/forge.py ...` by absolute path (`python` or
+  `py -3` on Windows).
 
 ### 2. `pr-wait` port
 
@@ -84,29 +91,28 @@ uses one neutral word. Changes per skill:
 | Skill | Change |
 |---|---|
 | `babysit-pr` | A watcher table by harness: T3 Code uses `watch_pull_request`; the Claude Code desktop app uses the app's PR monitor when the PR is bound to it (never also `pr-wait`); the Claude Code CLI uses the Monitor tool with `pr-wait`; Codex runs `pr-wait` as one long command. Also GitLab rate limits, and "pipelines" next to "checks". |
-| `file-pr` | `glab mr create` next to `gh pr create`. Link the issue that the change fixes (`Fixes #N` / `Closes #N`). Run the secrets check through one shared scrub command (the same one the issue helper uses), not only by reading. |
+| `file-pr` | `glab mr create` next to `gh pr create`. Link the issue that the change fixes (`Fixes #N` / `Closes #N`). Check for secrets and private hostnames by reading the text, with no shared scrub command. |
 | `leaving-pr-comments` | Choose the callout format by forge and GitLab version. On older GitLab, fall back to a bold first line in a blockquote. Post and resolve threads through `forge.py`. |
 | `modernize`, `takeover` | Rebase and force-with-lease work the same on both forges. The text moves to the neutral words and `forge.py view`. GitLab "rebase" from the MR page is not used. |
-| `full-send`, `full-stop` | The merge gate reads `forge.py view` (mergeability, checks, threads). The skills read a merge policy from the config (below): `merge: never` makes `full-send` act as `full-stop`. The skills never use the GitLab "merge when pipeline succeeds" setting without the merge permission. |
-| `council` | The members come from the config. Routes, in this order: T3 Code `delegate_task`; the `codex` CLI (`codex exec`) for OpenAI models; a native Claude subagent for Claude models; the local-llm court (phase 2). Upstream's rule stays: a missing member is reported, not replaced silently. |
+| `full-send`, `full-stop` | The merge gate reads `forge.py view` (mergeability, checks, threads). The skills read a merge policy from the config (below): `merge: never` makes `full-send` act as `full-stop`, and `babysit-pr` merges only when the user asked. The skills never use the GitLab "merge when pipeline succeeds" setting without the merge permission. |
+| `council` | The members come from the config. Routes, in this order: T3 Code `delegate_task`; the `codex` CLI (`codex exec`) for OpenAI models; the `gemini` CLI for Google models; a native Claude subagent for Claude models; the local-llm court (phase 2). Upstream's rule stays: a missing member is reported, not replaced silently. |
 | `sol-loop` | Becomes a general reviewer loop. The reviewer comes from the config (default GPT Sol, as upstream) and uses the same routes as `council`. The skill name and trigger stay. |
 
 ### 4. One config file instead of prose
 
 `~/.config/tstack/config.toml` (Windows: `%APPDATA%\tstack\config.toml`), plus
-an optional `.tstack.toml` in a repo that overrides it. It is read with
-`tomllib` (Python 3.11+). Missing keys mean upstream behavior.
+an optional `.tstack.toml` in a repo that overrides it, except that a repo can
+only make `merge` stricter. It is read with `tomllib` (Python 3.11+). Missing
+keys mean upstream behavior.
 
 ```toml
 merge = "ask"            # never | ask | when-gate-passes
-force_push = "own-branch-with-lease"
-issues = "fixes-trailer" # how commits link issues
 [council]
 members = ["claude-opus", "gpt-sol", "gemini-pro"]
 [reviewer]
 model = "gpt-sol"
-[routes]                 # model -> how to reach it in this harness
-gpt-sol = "codex"        # t3 | codex | claude-subagent | local-llm
+[routes]                 # model -> how to reach it; empty by default
+gpt-sol = "codex"        # t3 | codex | claude-subagent | gemini (local-llm: phase 2)
 ```
 
 ## Work plan

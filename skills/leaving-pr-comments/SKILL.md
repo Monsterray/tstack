@@ -6,8 +6,9 @@ description: Use whenever leaving comments on GitHub or GitLab.
 # Leaving PR Comments
 
 "PR" here also means a GitLab merge request (MR). Post and resolve with
-`python <skill-dir>/../_lib/forge.py`, where `<skill-dir>` is the directory of
-this SKILL.md (use the absolute path).
+`python3 <skill-dir>/../_lib/forge.py`, where `<skill-dir>` is the directory of
+this SKILL.md (use the absolute path). On Windows, write `python` (or
+`py -3`) for `python3`.
 
 Prefix every agent-authored comment left on the user's behalf with this note
 callout:
@@ -38,9 +39,10 @@ If the harness does not expose a model name, use the harness name. Do not guess.
 Before posting, check the entire comment, including quoted text and
 attachments, for secrets and private details.
 
-Keep the attribution inside the note (or blockquote) and the actual reply outside it. The
-context line must start with the robot emoji. Do not add a horizontal rule,
-Setext underline, heading, signature footer, or a second attribution.
+Keep the attribution inside the note (or blockquote) and the actual reply
+outside it. The context line must start with the robot emoji. Do not add a
+horizontal rule, Setext underline, heading, signature footer, or a second
+attribution.
 
 Apply this format to top-level PR comments, inline review comments, replies to
 bots or reviewers, and written explanations used before resolving or
@@ -58,7 +60,7 @@ Preview the final Markdown before posting so quoting and blank lines render as
 shown. Write the comment to a file and post it:
 
 ```bash
-python <skill-dir>/../_lib/forge.py comment <pr> --body-file <file> [--thread <id>]
+python3 <skill-dir>/../_lib/forge.py comment <pr> --body-file <file> [--thread <id>]
 ```
 
 `--thread` replies inside a review thread. `forge.py view <pr>` lists the thread

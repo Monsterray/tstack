@@ -10,10 +10,10 @@ sometimes after) filing a pull request. tl;dr - use OpenAI's GPT Sol to review
 your code in a loop.
 
 "PR" here also means a GitLab merge request (MR). "Sol" below means the
-reviewer from `python <skill-dir>/../_lib/config.py get reviewer.model`
-(`<skill-dir>` is the directory of this SKILL.md; use the absolute path). The
-default is GPT Sol. Forge commands run as `python <skill-dir>/../_lib/forge.py
-...`.
+reviewer from `python3 <skill-dir>/../_lib/config.py get reviewer.model`
+(`<skill-dir>` is the directory of this SKILL.md; use the absolute path; on
+Windows, write `python` or `py -3` for `python3`). The default is GPT Sol.
+Forge commands run as `python3 <skill-dir>/../_lib/forge.py ...`.
 
 Make the most minimal possible changes to appease the Sol reviewers. Be careful
 of scope creep and don't be scared to push back.
@@ -59,12 +59,13 @@ only if exposed. Use `delegate_task` every round (`role: "review"`,
 `t3_thread_send`, `create_threads`, or `t3_thread_launch` for review.
 
 If T3 tools are not listed, try one direct capability call. Outside T3, the
-route comes from `config.py get routes` for the reviewer's model (`codex` or
-`claude-subagent`), else the first that applies: for an OpenAI model, run
-`codex exec --sandbox read-only "<brief>"`; for a
-Claude model, use a native subagent and keep its ID. In Claude Code, use a
-custom subagent only if it is set up to run the reviewer's model. If no route
-runs it, report the blocker. Do not substitute a model.
+route comes from `config.py get routes` for the reviewer's model (`codex`,
+`gemini`, or `claude-subagent`), else the first that applies: for an OpenAI
+model, run `codex exec -m <model> -c model_reasoning_effort="high" -s read-only
+"<brief>"`; for a Google model, run `gemini -m <model> --approval-mode plan -p
+"<brief>"`; for a Claude model, use a native subagent and keep its ID. In
+Claude Code, use a custom subagent only if it is set up to run the reviewer's
+model. If no route runs it, report the blocker. Do not substitute a model.
 
 Do not edit scoped files while review runs. Wait for the notice. Do not
 poll or start a second reviewer. Timeout, error, or no reply is not

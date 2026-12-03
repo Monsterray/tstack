@@ -11,8 +11,9 @@ your final message go unread until long after you stop. You own the work from
 its current state to a merged PR.
 
 "PR" here also means a GitLab merge request (MR). Forge commands run as
-`python <skill-dir>/../_lib/forge.py ...`, where `<skill-dir>` is the directory
-of this SKILL.md (use the absolute path).
+`python3 <skill-dir>/../_lib/forge.py ...`, where `<skill-dir>` is the directory
+of this SKILL.md (use the absolute path). On Windows, write `python` (or
+`py -3`) for `python3`.
 
 If the user did not explicitly request "full send" in some clear way, do not
 assume full autonomy. If they did, everything below applies.
@@ -23,10 +24,11 @@ The user grants you permission to:
 - Force-push the PR's own branch with `--force-with-lease` after a rebase.
 - Use the test methods that Proof needs, without asking first.
 
-Read the merge policy first: `python <skill-dir>/../_lib/config.py get merge`.
-If it prints `"never"`, the user does not let agents merge, so act as
-`full-stop`: read [full-stop](../full-stop/SKILL.md) and follow it. Any other
-value, including the default `"ask"`, leaves the grant above as it is.
+Read the merge policy first: `python3 <skill-dir>/../_lib/config.py get merge`
+(a repo's `.tstack.toml` can only make it stricter). If it prints `"never"`,
+the user does not let agents merge, so act as `full-stop`: read
+[full-stop](../full-stop/SKILL.md) and follow it. Any other value, including
+the default `"ask"`, leaves the grant above as it is.
 
 ## Testing permission
 
@@ -101,16 +103,19 @@ Full confidence means all of these are true on the latest commit:
 - The branch is up to date with the default branch, and the forge reports it as
   mergeable.
 
-Read the gate from `python <skill-dir>/../_lib/forge.py view <pr>`:
-`mergeability` is `clean`, the checks pass, and no thread is unresolved.
+Read the gate from `python3 <skill-dir>/../_lib/forge.py view <pr>`:
+`mergeability` is `clean`, the checks pass, and no thread is unresolved. Also
+require `partial` to be false. When it is true, the GitHub GraphQL limit is
+used up and threads were not read, so wait for the reset
+(`python3 <skill-dir>/../_lib/forge.py rate`) and view again before merging.
 
 Merge with the method the repo uses. Check the allowed methods and recent merged
 PRs, then run `gh pr merge` or `glab mr merge` with that method. If the repo
 uses a merge queue or auto-merge, stay until the forge reports the PR as merged.
 Use GitLab's "merge when pipeline succeeds" or auto-merge only under the merge
 permission above. Merge through branch protection as configured. Never use
-`--admin` or other bypasses. You can ignore automated reviews that request "needs human
-review" if you have high confidence in your changes.
+`--admin` or other bypasses. You can ignore automated reviews that request
+"needs human review" if you have high confidence in your changes.
 
 ## Asking the user
 
