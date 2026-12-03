@@ -388,9 +388,24 @@ def split_remote(url: str, roots: Sequence[str] = ()) -> tuple[str, str]:
 def named_forge(host: str) -> str | None:
     """github or gitlab when the host name says so, else None."""
     name = host.split(":")[0]
-    if name == "github.com" or name.startswith("github.") or name.endswith(".ghe.com"):
+    labels = name.split(".")
+    if "github" in labels or name.endswith(".ghe.com"):
         return "github"
-    return "gitlab" if "gitlab" in name else None
+    return "gitlab" if "gitlab" in labels else None
+
+
+def probe_forge(host: str, only: str | None = None) -> str | None:
+    """github or gitlab, whichever CLI (just `only` if given) is logged in at `host`, else None."""
+    for tool, kind in (("gh", "github"), ("glab", "gitlab")):
+        if only and kind != only:
+            continue
+        try:
+            proc = subprocess.run([tool, "auth", "status", "--hostname", host], capture_output=True, text=True)
+        except FileNotFoundError:
+            continue
+        if proc.returncode == 0:
+            return kind
+    return None
 
 
 def forge_of(host: str, forced: str | None = None) -> str:
@@ -398,16 +413,9 @@ def forge_of(host: str, forced: str | None = None) -> str:
     which CLI is logged in there."""
     if forced:
         return forced
-    named = named_forge(host)
-    if named:
-        return named
-    for tool, kind in (("gh", "github"), ("glab", "gitlab")):
-        try:
-            proc = subprocess.run([tool, "auth", "status", "--hostname", host], capture_output=True, text=True)
-        except FileNotFoundError:
-            continue
-        if proc.returncode == 0:
-            return kind
+    found = named_forge(host) or probe_forge(host)
+    if found:
+        return found
     raise UsageError(f"cannot tell whether {host} is GitHub or GitLab. Pass --forge github|gitlab.")
 
 
@@ -425,7 +433,12 @@ def detect(path: str | Path = ".", forced: str | None = None, roots: Sequence[st
 def check_slug(repo: Repo) -> None:
     pattern = r"[\w.-]+/[\w.-]+" if repo.forge == "github" else r"[\w.-]+(?:/[\w.-]+)+"
     if not re.fullmatch(pattern, repo.slug):
-        raise UsageError(f"'{repo.slug}' is not owner/name")
+        first = repo.slug.split("/")[0]
+        hint = ""
+        if repo.forge == "github" and "." in first and repo.slug.count("/") > 1:
+            hint = (f". If {first} is a host, gh or glab must be logged in to it, or pass it as HOST/owner/name "
+                    "with --forge github|gitlab, or set GH_HOST or GITLAB_HOST")
+        raise UsageError(f"'{repo.slug}' is not owner/name{hint}")
 
 
 def parse_url(raw: str, roots: Sequence[str] = ()) -> tuple[Repo, int] | None:
@@ -509,8 +522,14 @@ def repo_of(repo: str | None, forced: str | None = None, path: str | Path = ".",
     if repo:
         parts = repo.split("/")
         # HOST/SLUG, as gh and glab write it. A GitHub slug has two parts, so with
-        # --forge github any dotted first part is a host; otherwise it must be a known one.
-        if len(parts) > 2 and "." in parts[0] and (forced == "github" or known_host(parts[0], env, here, roots)):
+        # --forge github any dotted first part is a host; otherwise it must be a known
+        # one, or one that gh or glab (just glab with --forge gitlab) is logged in to.
+        probed = None
+        is_host = len(parts) > 2 and "." in parts[0]
+        if is_host and not (forced == "github" or known_host(parts[0], env, here, roots)):
+            probed = probe_forge(parts[0].lower(), forced)
+            is_host = probed is not None
+        if is_host:
             host, repo = parts[0].lower(), "/".join(parts[1:])
             if not forced:  # $GH_HOST, $GITLAB_HOST and the push remote already say which forge
                 own = {bare_host(env.get(k, "")): kind for k, kind in (("GH_HOST", "github"), ("GITLAB_HOST", "gitlab"))}
@@ -519,7 +538,7 @@ def repo_of(repo: str | None, forced: str | None = None, path: str | Path = ".",
                     own[here.host] = here.forge
                 forced = own.get(host)
             host, repo = strip_root(host, repo, roots)
-            return Repo(forced or forge_of(host), host, repo)
+            return Repo(forced or probed or forge_of(host), host, repo)
         if here and here.forge == "gitlab" and (forced is None or detected_forge_is(here.host, "gitlab")):
             return Repo("gitlab", here.host, repo)
         if forced == "gitlab":

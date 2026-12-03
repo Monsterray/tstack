@@ -465,10 +465,54 @@ class RepoOfTests(CleanEnv):
             self.assertEqual(
                 forge.repo_of("group.x/sub/proj", path=root), forge.Repo("gitlab", "gitlab.example.com", "group.x/sub/proj")
             )
-        with tempfile.TemporaryDirectory() as empty:
+        with tempfile.TemporaryDirectory() as empty, fakes.installed(Cli()):
             self.assertEqual(
                 forge.repo_of("group.x/sub/proj", "gitlab", empty), forge.Repo("gitlab", "gitlab.com", "group.x/sub/proj")
             )
+
+    def test_a_group_that_only_contains_gitlab_is_not_a_host(self) -> None:
+        for name in ("my.gitlab-team", "gitlabs.x", "x.notgitlab"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as empty, fakes.installed(Cli()):
+                self.assertIsNone(forge.named_forge(name))
+                self.assertEqual(
+                    forge.repo_of(f"{name}/sub/proj", "gitlab", empty), forge.Repo("gitlab", "gitlab.com", f"{name}/sub/proj")
+                )
+        for host, kind in (("gitlab.example.com:8443", "gitlab"), ("git.gitlab.example.com", "gitlab"), ("github.example.org", "github")):
+            self.assertEqual(forge.named_forge(host), kind)
+
+    def test_an_unknown_host_is_asked_of_gh_then_glab(self) -> None:
+        cases = {  # which CLI is logged in at ghe.corp.example -> forge and slug
+            "gh": ("github", "acme/widgets"),
+            "glab": ("gitlab", "acme/widgets"),
+        }
+        for tool, (kind, slug) in cases.items():
+            with self.subTest(tool=tool), tempfile.TemporaryDirectory() as empty:
+                cli = Cli().on((tool, "auth", "status"), reply())
+                with fakes.installed(cli):
+                    got = forge.repo_of("ghe.corp.example/acme/widgets", None, empty, {}, [])
+                self.assertEqual(got, forge.Repo(kind, "ghe.corp.example", slug))
+                self.assertEqual(cli.hostnames[-1], "ghe.corp.example")
+
+    def test_forge_gitlab_asks_only_glab_about_a_dotted_first_part(self) -> None:
+        cli = Cli().on(("gh", "auth", "status"), reply()).on(("glab", "auth", "status"), reply())
+        with tempfile.TemporaryDirectory() as empty, fakes.installed(cli):
+            got = forge.repo_of("git.corp.example/g/sub/p", "gitlab", empty, {}, [])
+        self.assertEqual(got, forge.Repo("gitlab", "git.corp.example", "g/sub/p"))
+        self.assertEqual(cli.count("gh"), 0)
+
+    def test_known_hosts_are_not_probed(self) -> None:
+        cli = Cli()
+        with tempfile.TemporaryDirectory() as empty, fakes.installed(cli):
+            forge.repo_of("gitlab.com/g/sub/p", None, empty, {}, [])
+            forge.repo_of("ghe.corp.example/acme/widgets", None, empty, {"GH_HOST": "ghe.corp.example"}, [])
+            forge.repo_of("git.corp.example/acme/widgets", "github", empty, {}, [])
+        self.assertEqual(cli.hostnames, [])
+
+    def test_an_unreachable_host_gives_a_hint(self) -> None:
+        with tempfile.TemporaryDirectory() as empty, fakes.installed(Cli()), self.assertRaises(forge.UsageError) as caught:
+            forge.locate("7", "ghe.corp.example/acme/widgets", None, empty)
+        self.assertIn("GH_HOST", str(caught.exception))
+        self.assertIn("HOST/owner/name", str(caught.exception))
 
     def test_known_hosts_prefix_a_slug(self) -> None:
         with tempfile.TemporaryDirectory() as root:
@@ -505,10 +549,11 @@ class RepoOfTests(CleanEnv):
             self.assertEqual(
                 forge.repo_of("git.example.com/g/sub/p", "gitlab", root, {}), forge.Repo("gitlab", "git.example.com", "g/sub/p")
             )
-            self.assertEqual(
-                forge.repo_of("other.example.com/g/sub/p", "gitlab", root, {}),
-                forge.Repo("gitlab", "git.example.com", "other.example.com/g/sub/p"),
-            )
+            with fakes.installed(checkout_cli()):
+                self.assertEqual(
+                    forge.repo_of("other.example.com/g/sub/p", "gitlab", root, {}),
+                    forge.Repo("gitlab", "git.example.com", "other.example.com/g/sub/p"),
+                )
 
     def test_forge_github_takes_any_dotted_host(self) -> None:
         with tempfile.TemporaryDirectory() as empty:
