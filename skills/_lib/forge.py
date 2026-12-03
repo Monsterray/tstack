@@ -754,8 +754,10 @@ class GitLab(Forge):
         pipeline = next((p for p in pipelines if p.get("sha") == head), None)
         if pipeline is None:
             return {}
+        # A fork MR's pipeline usually runs in the source project, so ask the project the pipeline names.
+        owner = f"projects/{pipeline['project_id']}" if pipeline.get("project_id") else self.project
         rows = []
-        for job in self.get(f"{self.project}/pipelines/{pipeline['id']}/jobs", paginate=True):
+        for job in self.get(f"{owner}/pipelines/{pipeline['id']}/jobs", paginate=True):
             bucket = job_bucket(job["status"])
             if bucket == "fail" and job.get("allow_failure"):
                 bucket = "pass"

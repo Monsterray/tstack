@@ -62,7 +62,7 @@ def gitlab_cli() -> Cli:
     cli.on(glab(MR + "/notes", "-X", "POST"), reply(fixture("gitlab/note.json")))
     cli.on(glab(MR), reply(fixture("gitlab/mr.json")))
     cli.on(glab("projects/acme%2Fwidgets/repository/branches/main"), reply(fixture("gitlab/branch.json")))
-    cli.on(glab("projects/acme%2Fwidgets/pipelines/3002/jobs?per_page=100"), reply(fixture("gitlab/jobs_page1.json") + fixture("gitlab/jobs_page2.json")))
+    cli.on(glab("projects/77/pipelines/3002/jobs?per_page=100"), reply(fixture("gitlab/jobs_page1.json") + fixture("gitlab/jobs_page2.json")))
     cli.on(lambda argv: argv[:3] == ["glab", "api", "projects/acme%2Fwidgets/repository/compare?from=" + argv[2].split("from=")[-1]] and "repository/compare" in argv[2], reply(fixture("gitlab/compare.json")))
     cli.on(glab("projects/acme%2Fwidgets/merge_requests", "-X", "POST"), reply(fixture("gitlab/mr_created.json")))
     cli.on(glab("projects/acme%2Fwidgets", "--include"), reply(fixture("gitlab/project_headers.txt")))
@@ -695,15 +695,30 @@ class GitLabTests(Quiet):
     def test_failed_pipeline_without_a_failed_job(self) -> None:
         pipelines = fixture_json("gitlab/pipelines.json")
         cli = gitlab_cli()
-        cli.handlers.insert(0, (glab("projects/acme%2Fwidgets/pipelines/3002/jobs?per_page=100"), reply(fixture("gitlab/jobs_page1.json").replace("failed", "success"))))
+        cli.handlers.insert(0, (glab("projects/77/pipelines/3002/jobs?per_page=100"), reply(fixture("gitlab/jobs_page1.json").replace("failed", "success"))))
         with fakes.installed(cli):
             checks = gitlab().checks(42, SHA)
         self.assertEqual(checks["pipeline"]["bucket"], "fail")
         self.assertEqual(pipelines[0]["status"], "failed")
 
+    def test_fork_mr_reads_jobs_from_the_pipelines_own_project(self) -> None:
+        mr = fixture_json("gitlab/mr.json")
+        mr["source_project_id"] = 91
+        pipelines = fixture_json("gitlab/pipelines.json")
+        for pipeline in pipelines:
+            pipeline["project_id"] = 91
+        cli = gitlab_cli()
+        cli.handlers.insert(0, (glab(MR + "/pipelines"), reply(json.dumps(pipelines))))
+        cli.handlers.insert(0, (glab(MR), reply(json.dumps(mr))))
+        cli.handlers.insert(0, (glab("projects/77/pipelines/3002/jobs?per_page=100"), reply(stderr="404 Not Found", code=1)))
+        cli.handlers.insert(0, (glab("projects/91/pipelines/3002/jobs?per_page=100"), reply(fixture("gitlab/jobs_page1.json") + fixture("gitlab/jobs_page2.json"))))
+        with fakes.installed(cli):
+            checks = gitlab().checks(42)
+        self.assertEqual({row["bucket"] for row in checks.values()} & {"fail", "pass"}, {"fail", "pass"})
+
     def test_pipeline_without_jobs(self) -> None:
         cli = gitlab_cli()
-        cli.handlers.insert(0, (glab("projects/acme%2Fwidgets/pipelines/3002/jobs?per_page=100"), reply("[]")))
+        cli.handlers.insert(0, (glab("projects/77/pipelines/3002/jobs?per_page=100"), reply("[]")))
         with fakes.installed(cli):
             self.assertEqual(gitlab().checks(42, SHA)["pipeline"]["bucket"], "fail")
 
