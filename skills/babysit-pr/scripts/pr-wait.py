@@ -270,6 +270,7 @@ class Watcher:
         self.required: set[str] | None = None
         self.prev_snapshot: list[tuple[str, str]] | None = None
         self.empty_since: float | None = None
+        self.empty_head = ""
         self.pr_files: dict[str, set[str]] = {}
 
     def load(self) -> Json | None:
@@ -344,10 +345,6 @@ class Watcher:
         head = pr["head"]
         checks = self.forge.checks(self.pr, head)
         short = head[:7]
-        if checks:
-            self.empty_since = None
-        elif self.empty_since is None:
-            self.empty_since = time.monotonic()
         mine = {pr["author"], pr["viewer"]}
         comments = pr["comments"]
         reviews = pr["reviews"]
@@ -358,6 +355,13 @@ class Watcher:
         # gates except the review bots' own checks.
         gate = self.required or {name for name in checks if not bot_name(name)}
         label = "required check" if self.required else "check"
+        # The no-CI timer runs while no gating check exists on this head. Review
+        # bot checks do not count, and a new head starts the window again.
+        if any(name in checks for name in gate):
+            self.empty_since = None
+        elif self.empty_since is None or self.empty_head != head:
+            self.empty_since = time.monotonic()
+        self.empty_head = head
 
         def bucket(name: str) -> str:
             return checks[name]["bucket"] if name in checks else "pending"
@@ -491,7 +495,7 @@ class Watcher:
                 self.finish(1, [dirty_line])
             if fail_lines:
                 self.finish(1, fail_lines)
-            if not checks and self.empty_since is not None and time.monotonic() - self.empty_since >= NO_CHECKS_SECONDS:
+            if self.empty_since is not None and time.monotonic() - self.empty_since >= NO_CHECKS_SECONDS:
                 self.finish(1, [f"no checks on {short} after {NO_CHECKS_SECONDS // 60} minutes: this {self.forge.word} has no CI, so --until {self.until} cannot be met"])
             if green and self.until == "green":
                 self.reported.add(checks_key)

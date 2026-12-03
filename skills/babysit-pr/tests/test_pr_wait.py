@@ -87,6 +87,43 @@ class NoChecksTests(unittest.TestCase):
                     self.assertIn("no checks on", result["stdout"][0])
                     self.assertIn(f"--until {until} cannot be met", result["stdout"][0])
 
+    def run_polls(self, polls: list[dict], times: list[int]) -> list[dict]:
+        """Play polls[i] at monotonic time times[i]; the last poll repeats at the last time + 30 s."""
+        scenario = {"name": "no_checks", "runs": [{"args": ["7", "--repo", "acme/widgets", "--until", "green"], "polls": polls}]}
+        now = [0]
+        count = [0]
+        poll = pr_wait.Watcher.poll
+
+        def timed(watcher):
+            now[0] = times[count[0]] if count[0] < len(times) else now[0] + 30
+            count[0] += 1
+            return poll(watcher)
+
+        with mock.patch.object(pr_wait.time, "monotonic", lambda: now[0]):
+            with mock.patch.object(pr_wait.Watcher, "poll", timed):
+                result = play(scenario, "github")
+        self.assertLessEqual(count[0], len(times), "ended later than expected")
+        return result
+
+    def test_review_bot_checks_do_not_count_as_ci(self) -> None:
+        bot = {"checks": [{"name": "CodeRabbit", "bucket": "pass"}]}
+        (result,) = self.run_polls([bot], [0, 300, 590, 630])
+        self.assertEqual(result["code"], 1)
+        self.assertIn("no checks on", result["stdout"][0])
+
+    def test_the_window_restarts_when_checks_appear(self) -> None:
+        # a check shows at 590 and vanishes at 900, so the window runs 900 to 1500
+        build = {"checks": [{"name": "build", "bucket": "pending"}]}
+        (result,) = self.run_polls([{}, {}, build, {}, {}, {}], [0, 300, 590, 900, 1400, 1500])
+        self.assertEqual(result["code"], 1)
+        self.assertIn("no checks on", result["stdout"][0])
+
+    def test_the_window_restarts_on_a_new_head(self) -> None:
+        # the head changes at 700, so the window runs 700 to 1300
+        (result,) = self.run_polls([{}, {}] + [{"head": "b" * 40}] * 3, [0, 500, 700, 1100, 1300])
+        self.assertEqual(result["code"], 1)
+        self.assertIn("no checks on", result["stdout"][0])
+
 
 class StateTests(unittest.TestCase):
     def test_state_dir_windows(self) -> None:
