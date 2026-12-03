@@ -241,6 +241,7 @@ class CleanEnv(unittest.TestCase):
         self.addCleanup(patch.stop)
         os.environ.pop("GH_REPO", None)
         os.environ.pop("GH_HOST", None)
+        os.environ.pop("GITLAB_HOST", None)
 
 
 class LocateTests(CleanEnv):
@@ -398,6 +399,49 @@ class RepoOfTests(CleanEnv):
             with fakes.installed(cli):
                 self.assertEqual(forge.repo_of(None, path=root), forge.Repo("gitlab", "gitlab.example.com", "me/widgets"))
             self.assertEqual(cli.count("gh"), 0)
+
+    def test_a_dotted_group_is_not_a_host(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            make_checkout(root, origin="git@gitlab.example.com:me/widgets.git")
+            self.assertEqual(
+                forge.repo_of("group.x/sub/proj", path=root), forge.Repo("gitlab", "gitlab.example.com", "group.x/sub/proj")
+            )
+        with tempfile.TemporaryDirectory() as empty:
+            self.assertEqual(
+                forge.repo_of("group.x/sub/proj", "gitlab", empty), forge.Repo("gitlab", "gitlab.com", "group.x/sub/proj")
+            )
+
+    def test_known_hosts_prefix_a_slug(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            make_checkout(root, origin="git@gitlab.example.com:me/widgets.git")
+            env = {"GH_HOST": "ghe.corp.example", "GITLAB_HOST": "https://Lab.corp.example:8443/"}
+            cases = {
+                "gitlab.com/g/sub/p": ("gitlab", "gitlab.com", "g/sub/p"),
+                "gitlab.example.net/g/sub/p": ("gitlab", "gitlab.example.net", "g/sub/p"),
+                "ghe.corp.example/acme/widgets": ("github", "ghe.corp.example", "acme/widgets"),
+                "lab.corp.example:8443/g/sub/p": ("gitlab", "lab.corp.example:8443", "g/sub/p"),
+            }
+            for arg, (kind, host, slug) in cases.items():
+                with self.subTest(repo=arg):
+                    self.assertEqual(forge.repo_of(arg, None, root, env), forge.Repo(kind, host, slug))
+
+    def test_the_push_remote_host_is_known(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            make_checkout(root, origin="git@git.example.com:me/widgets.git")
+            self.assertEqual(
+                forge.repo_of("git.example.com/g/sub/p", "gitlab", root, {}), forge.Repo("gitlab", "git.example.com", "g/sub/p")
+            )
+            self.assertEqual(
+                forge.repo_of("other.example.com/g/sub/p", "gitlab", root, {}),
+                forge.Repo("gitlab", "git.example.com", "other.example.com/g/sub/p"),
+            )
+
+    def test_forge_github_takes_any_dotted_host(self) -> None:
+        with tempfile.TemporaryDirectory() as empty:
+            self.assertEqual(
+                forge.repo_of("git.example.com/acme/widgets", "github", empty),
+                forge.Repo("github", "git.example.com", "acme/widgets"),
+            )
 
     def test_every_github_call_uses_one_host(self) -> None:
         repo = forge.Repo("github", "ghe.example.com", "acme/widgets")

@@ -14,7 +14,10 @@ Every command takes [--repo [HOST/]SLUG] [--forge github|gitlab] [--path DIR].
 go to stderr and exit 1; bad arguments exit 2.
 
 Which repo a command acts on:
-  --repo HOST/SLUG   exactly that.
+  --repo HOST/SLUG   exactly that, when HOST is github.com, gitlab.com, a name with
+                     github or gitlab in it, $GH_HOST, $GITLAB_HOST or the host of the
+                     checkout's push remote. Any other first part is part of a GitLab
+                     SLUG (group.x/sub/proj), unless --forge github.
   --repo SLUG        on GitHub, $GH_HOST or github.com, whatever the checkout
                      is. With --forge gitlab, the host of the checkout.
   no --repo          GitHub: what `gh repo view` resolves in --path. That is
@@ -334,16 +337,22 @@ def split_remote(url: str) -> tuple[str, str]:
     return host.lower(), slug
 
 
+def named_forge(host: str) -> str | None:
+    """github or gitlab when the host name says so, else None."""
+    name = host.split(":")[0]
+    if name == "github.com" or name.startswith("github.") or name.endswith(".ghe.com"):
+        return "github"
+    return "gitlab" if "gitlab" in name else None
+
+
 def forge_of(host: str, forced: str | None = None) -> str:
     """github or gitlab. Known names decide at once. For any other host, ask
     which CLI is logged in there."""
     if forced:
         return forced
-    name = host.split(":")[0]
-    if name == "github.com" or name.startswith("github.") or name.endswith(".ghe.com"):
-        return "github"
-    if "gitlab" in name:
-        return "gitlab"
+    named = named_forge(host)
+    if named:
+        return named
     for tool, kind in (("gh", "github"), ("glab", "gitlab")):
         try:
             proc = subprocess.run([tool, "auth", "status", "--hostname", host], capture_output=True, text=True)
@@ -407,10 +416,28 @@ def detected_forge_is(host: str, kind: str) -> bool:
         return True
 
 
+def bare_host(value: str) -> str:
+    """HOST[:PORT], lowercase, from a host or URL such as https://Example.com:8443/x."""
+    value = re.sub(r"^[a-z][a-z0-9+.-]*://", "", value.strip(), flags=re.IGNORECASE)
+    return value.split("/")[0].rsplit("@", 1)[-1].lower()
+
+
+def known_host(host: str, env: Mapping[str, str], here: Repo | None) -> bool:
+    """Whether `host` is one we know without asking a server: github.com, gitlab.com,
+    a name that says GitHub or GitLab, $GH_HOST, $GITLAB_HOST, or the push remote's host.
+    Only these make the first segment of `--repo A/B/C` a host, so `--repo group.x/sub/proj`
+    is a GitLab subgroup. (gh's and glab's config files are not read: their location and
+    format vary by OS and version, and a host named there can be set in the env instead.)"""
+    host = host.lower()
+    named = {"github.com", "gitlab.com", *(bare_host(env[k]) for k in ("GH_HOST", "GITLAB_HOST") if env.get(k))}
+    return host in named or named_forge(host) is not None or (here is not None and host == here.host)
+
+
 def repo_of(repo: str | None, forced: str | None = None, path: str | Path = ".", env: Mapping[str, str] | None = None) -> Repo:
     """The repo that a command acts on. See the top of this file.
 
-    With `repo` (SLUG or HOST/SLUG) the checkout does not matter, except that a
+    With `repo` (SLUG or HOST/SLUG, the host being a known one: see known_host)
+    the checkout does not matter, except that a
     bare SLUG in a GitLab checkout takes the checkout's host. With forced ==
     "gitlab" in a checkout of another forge, a bare SLUG is on gitlab.com, not on
     the checkout's host. Without it: GitHub asks gh, GitLab uses the push remote."""
@@ -422,8 +449,15 @@ def repo_of(repo: str | None, forced: str | None = None, path: str | Path = ".",
         here, why = None, error
     if repo:
         parts = repo.split("/")
-        if len(parts) > 2 and "." in parts[0]:  # HOST/SLUG, as gh and glab write it
+        # HOST/SLUG, as gh and glab write it. A GitHub slug has two parts, so with
+        # --forge github any dotted first part is a host; otherwise it must be a known one.
+        if len(parts) > 2 and "." in parts[0] and (forced == "github" or known_host(parts[0], env, here)):
             host, repo = parts[0].lower(), "/".join(parts[1:])
+            if not forced:  # $GH_HOST, $GITLAB_HOST and the push remote already say which forge
+                own = {bare_host(env.get(k, "")): kind for k, kind in (("GH_HOST", "github"), ("GITLAB_HOST", "gitlab"))}
+                if here is not None:
+                    own[here.host] = here.forge
+                forced = own.get(host)
             return Repo(forced or forge_of(host), host, repo)
         if here and here.forge == "gitlab" and (forced is None or detected_forge_is(here.host, "gitlab")):
             return Repo("gitlab", here.host, repo)
