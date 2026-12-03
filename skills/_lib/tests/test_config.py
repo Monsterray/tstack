@@ -101,18 +101,18 @@ class Reading(ConfigCase):
         self.assertEqual(shown["files"], [str(path)])
         self.assertEqual(shown["settings"]["merge"], "never")
         self.assertEqual(shown["settings"]["council"]["members"], ["a", "b"])
-        self.assertEqual(shown["settings"]["issues"], "fixes-trailer")
+        self.assertNotIn("issues", shown["settings"])
 
     def test_repo_file_overrides_key_by_key(self) -> None:
-        self.write_user('merge = "never"\nissues = "closes-trailer"\n[routes]\ngpt-sol = "codex"\nopus = "claude-subagent"\n')
-        self.write_repo('merge = "when-gate-passes"\n[routes]\ngpt-sol = "t3"\n')
+        self.write_user('merge = "never"\n[routes]\ngpt-sol = "codex"\nopus = "claude-subagent"\n')
+        self.write_repo('merge = "ask"\n[routes]\ngpt-sol = "t3"\ngem = "gemini"\n[reviewer]\nmodel = "x"\n')
         _, out, _ = self.run_cli("show")
         shown = json.loads(out)
         self.assertEqual(len(shown["files"]), 2)
         settings = shown["settings"]
-        self.assertEqual(settings["merge"], "when-gate-passes")
-        self.assertEqual(settings["issues"], "closes-trailer")
-        self.assertEqual(settings["routes"], {"gpt-sol": "t3", "opus": "claude-subagent"})
+        self.assertEqual(settings["merge"], "never")
+        self.assertEqual(settings["reviewer"], {"model": "x"})
+        self.assertEqual(settings["routes"], {"gpt-sol": "t3", "opus": "claude-subagent", "gem": "gemini"})
 
     def test_repo_file_found_from_subdirectory(self) -> None:
         self.write_repo('merge = "never"\n')
@@ -141,6 +141,63 @@ class Reading(ConfigCase):
         code, _, err = self.run_cli("get", "merge")
         self.assertEqual(code, 0)
         self.assertIn("colour", err)
+
+
+@needs_toml
+class MergePolicy(ConfigCase):
+    def merge(self) -> tuple[str, str]:
+        code, out, err = self.run_cli("get", "merge")
+        self.assertEqual(code, 0)
+        return json.loads(out), err
+
+    def test_user_never_beats_repo_gate(self) -> None:
+        self.write_user('merge = "never"\n')
+        repo = self.write_repo('merge = "when-gate-passes"\n')
+        value, err = self.merge()
+        self.assertEqual(value, "never")
+        self.assertIn(repo.name, err)
+
+    def test_repo_gate_alone_becomes_ask(self) -> None:
+        repo = self.write_repo('merge = "when-gate-passes"\n')
+        value, err = self.merge()
+        self.assertEqual(value, "ask")
+        self.assertIn(repo.name, err)
+
+    def test_repo_never_alone(self) -> None:
+        self.write_repo('merge = "never"\n')
+        self.assertEqual(self.merge()[0], "never")
+
+    def test_user_gate_repo_ask_is_ask(self) -> None:
+        self.write_user('merge = "when-gate-passes"\n')
+        self.write_repo('merge = "ask"\n')
+        self.assertEqual(self.merge()[0], "ask")
+
+    def test_user_gate_alone_still_works(self) -> None:
+        self.write_user('merge = "when-gate-passes"\n')
+        self.assertEqual(self.merge()[0], "when-gate-passes")
+
+    def test_repo_ask_cannot_loosen_user_never(self) -> None:
+        self.write_user('merge = "never"\n')
+        self.write_repo('merge = "ask"\n')
+        self.assertEqual(self.merge()[0], "never")
+
+    def test_unknown_key_in_known_table_warns(self) -> None:
+        path = self.write_user('[reviewer]\nmodle = "x"\n')
+        _, _, err = self.run_cli("show")
+        self.assertIn("reviewer.modle", err)
+        self.assertIn(path.name, err)
+
+    def test_removed_keys_warn(self) -> None:
+        self.write_user('force_push = "x"\nissues = "y"\n')
+        _, _, err = self.run_cli("show")
+        self.assertIn("force_push", err)
+        self.assertIn("issues", err)
+
+    def test_gemini_route_ok_and_local_llm_rejected(self) -> None:
+        self.write_user('[routes]\na = "gemini"\n')
+        self.assertEqual(self.run_cli("get", "routes.a")[0], 0)
+        self.write_user('[routes]\na = "local-llm"\n')
+        self.assertEqual(self.run_cli("get", "routes.a")[0], 2)
 
 
 @needs_toml
@@ -182,9 +239,17 @@ class OldPython(ConfigCase):
         with mock.patch.object(config, "tomllib", None):
             code, out, err = self.run_cli("show")
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(out)["settings"]["merge"], "ask")
+        self.assertEqual(json.loads(out)["settings"]["merge"], "never")
         self.assertEqual(len(err.strip().splitlines()), 1)
         self.assertIn("3.11", err)
+
+    def test_both_files_one_warning_and_merge_never(self) -> None:
+        self.write_user('merge = "when-gate-passes"\n')
+        self.write_repo('merge = "ask"\n')
+        with mock.patch.object(config, "tomllib", None):
+            code, out, err = self.run_cli("get", "merge")
+        self.assertEqual(json.loads(out), "never")
+        self.assertEqual(len(err.strip().splitlines()), 1)
 
     def test_no_file_is_silent_when_tomllib_missing(self) -> None:
         with mock.patch.object(config, "tomllib", None):

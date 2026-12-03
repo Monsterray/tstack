@@ -13,15 +13,16 @@ Files, later ones override earlier ones key by key (tables merge one level deep)
 
 Keys (a missing key means the default, which is upstream's behavior):
   merge        never | ask | when-gate-passes     default ask
-  force_push   text                               default own-branch-with-lease
-  issues       text                               default fixes-trailer
   [council]    members = [model, ...]
   [reviewer]   model = model
-  [routes]     model = t3 | codex | claude-subagent
+  [routes]     model = t3 | codex | claude-subagent | gemini
+
+The repo file can only make "merge" stricter (never < ask < when-gate-passes): the
+stricter of the user and repo values wins, and a repo "when-gate-passes" is ignored
+with a warning. On 3.10 (no tomllib) with any config file present, merge is "never".
 
 A bad value prints a message that names the file and the key, and exits 2.
-Reading TOML needs Python 3.11+ (tomllib). On 3.10 a config file is skipped with
-a warning on stderr and the defaults are used. Stdlib only.
+Reading TOML needs Python 3.11+ (tomllib); see above for 3.10. Stdlib only.
 """
 
 from __future__ import annotations
@@ -41,14 +42,13 @@ except ImportError:  # Python 3.10
 
 DEFAULTS: dict[str, Any] = {
     "merge": "ask",
-    "force_push": "own-branch-with-lease",
-    "issues": "fixes-trailer",
     "council": {"members": ["claude-opus", "gpt-sol", "gemini-pro"]},
     "reviewer": {"model": "gpt-sol"},
     "routes": {},
 }
 MERGE = ("never", "ask", "when-gate-passes")
-ROUTES = ("t3", "codex", "claude-subagent")
+ROUTES = ("t3", "codex", "claude-subagent", "gemini")
+TABLE_KEYS = {"council": ("members",), "reviewer": ("model",)}
 
 
 class ConfigError(Exception):
@@ -82,22 +82,26 @@ def validate(data: dict[str, Any], source: Path) -> None:
     def bad(key: str, why: str) -> ConfigError:
         return ConfigError(f"{source}: {key}: {why}")
 
+    def unknown_in(table: str, value: dict[str, Any]) -> None:
+        for sub in value:
+            if sub not in TABLE_KEYS[table]:
+                print(f"config: {source}: unknown key '{table}.{sub}' ignored", file=sys.stderr)
+
     for key, value in data.items():
         if key == "merge":
             if value not in MERGE:
                 raise bad(key, f"{value!r} is not one of {', '.join(MERGE)}")
-        elif key in ("force_push", "issues"):
-            if not is_text(value):
-                raise bad(key, "must be a non-empty string")
         elif key == "council":
             if not isinstance(value, dict):
                 raise bad(key, "must be a table")
+            unknown_in(key, value)
             members = value.get("members", [])
             if not isinstance(members, list) or not members or not all(is_text(m) for m in members):
                 raise bad("council.members", "must be a non-empty list of model names")
         elif key == "reviewer":
             if not isinstance(value, dict):
                 raise bad(key, "must be a table")
+            unknown_in(key, value)
             if "model" in value and not is_text(value["model"]):
                 raise bad("reviewer.model", "must be a non-empty string")
         elif key == "routes":
@@ -121,16 +125,21 @@ def merge_into(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
 
 
 def load(path: str = ".") -> tuple[dict[str, Any], list[str]]:
-    """Return (merged settings, files read). Raises ConfigError on a bad file."""
+    """Return (merged settings, files read). Raises ConfigError on a bad file.
+
+    The repo file may only make merge stricter than the user file."""
     merged = merge_into(DEFAULTS, {})
     read: list[str] = []
-    for file in (user_file(), repo_file(path)):
-        if file is None or not file.is_file():
-            continue
-        if tomllib is None:
-            print(f"config: {file} skipped, reading TOML needs Python 3.11+; using defaults",
-                  file=sys.stderr)
-            continue
+    user = user_file()
+    repo = repo_file(path)
+    present = [f for f in (user, repo) if f is not None and f.is_file()]
+    if present and tomllib is None:
+        print(f"config: {', '.join(str(f) for f in present)} not read, reading TOML needs "
+              "Python 3.11+; merge fails closed to 'never', other settings use defaults",
+              file=sys.stderr)
+        merged["merge"] = "never"
+        return merged, read
+    for file in present:
         try:
             with open(file, "rb") as handle:
                 data = tomllib.load(handle)
@@ -139,6 +148,14 @@ def load(path: str = ".") -> tuple[dict[str, Any], list[str]]:
         except OSError as error:
             raise ConfigError(f"{file}: {error.strerror or error}") from None
         validate(data, file)
+        if file == repo and "merge" in data:
+            data = dict(data)
+            asked = data.pop("merge")
+            if asked == "when-gate-passes":
+                print(f"config: {file}: merge = 'when-gate-passes' ignored, a repo file "
+                      "cannot loosen the merge policy", file=sys.stderr)
+            elif MERGE.index(asked) < MERGE.index(merged["merge"]):
+                merged["merge"] = asked
         merged = merge_into(merged, data)
         read.append(str(file))
     return merged, read

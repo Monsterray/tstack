@@ -67,6 +67,7 @@ def gitlab_cli() -> Cli:
     cli.on(glab("projects/acme%2Fwidgets/merge_requests", "-X", "POST"), reply(fixture("gitlab/mr_created.json")))
     cli.on(glab("projects/acme%2Fwidgets", "--include"), reply(fixture("gitlab/project_headers.txt")))
     cli.on(glab("projects/acme%2Fwidgets"), reply(fixture("gitlab/project.json")))
+    cli.on(glab("projects/78"), reply(fixture("gitlab/project_fork.json")))
     cli.on(glab("user"), reply(fixture("gitlab/user.json")))
     return cli
 
@@ -459,6 +460,32 @@ class GitHubTests(Quiet):
             cr = github().view(42)
         self.assertEqual((cr["author"], cr["base_sha"], cr["comments"][0]["author"]), ("ghost", None, "ghost"))
 
+    def test_view_reports_head_repo_and_auto_merge(self) -> None:
+        with fakes.installed(github_cli()):
+            cr = github().view(42)
+        self.assertEqual(
+            (cr["head_ref"], cr["head_repo"], cr["is_cross_repo"], cr["auto_merge"], cr["draft"]),
+            ("widget-cache", "github.com/alice/widgets", True, True, False),
+        )
+
+    def test_view_same_repo_deleted_fork_and_no_auto_merge(self) -> None:
+        data = fixture_json("github/graphql_pr.json")
+        pr = data["data"]["repository"]["pullRequest"]
+        pr.update(isCrossRepository=False, headRepository=None, autoMergeRequest=None, isDraft=True)
+        with fakes.installed(Cli().on(api("graphql"), reply(json.dumps(data)))):
+            cr = github().view(42)
+        self.assertEqual((cr["head_repo"], cr["is_cross_repo"], cr["auto_merge"], cr["draft"]), (None, False, False, True))
+
+    def test_view_rest_fallback_has_the_new_fields(self) -> None:
+        cli = github_cli()
+        cli.handlers.insert(0, (api("graphql"), reply(stderr="RATE_LIMITED", code=1)))
+        with fakes.installed(cli):
+            cr = github().view(42)
+        self.assertEqual(
+            (cr["head_ref"], cr["head_repo"], cr["is_cross_repo"], cr["auto_merge"], cr["draft"]),
+            ("widget-cache", "github.com/alice/widgets", True, True, True),
+        )
+
     def test_view_falls_back_to_rest_on_a_rate_limit(self) -> None:
         cli = github_cli()
         cli.handlers.insert(0, (api("graphql"), reply(stderr="GraphQL: API rate limit already exceeded for user ID 1", code=1)))
@@ -677,7 +704,7 @@ class GitLabTests(Quiet):
             gitlab().view(42)
         for call in spy.call_args_list:
             argv = call.args[0]
-            if argv[4] == "user":
+            if argv[4] in ("user", "projects/78"):
                 continue
             self.assertEqual(argv[:4], ["glab", "api", "--hostname", "gitlab.example.com"])
             self.assertIn("acme%2Fwidgets", argv[4])
@@ -790,6 +817,53 @@ class GitLabTests(Quiet):
                 gitlab().rate(),
                 {"forge": "gitlab", "host": "gitlab.example.com", "limited": True, "limit": 2000, "remaining": 10, "reset": 1767225900},
             )
+
+    def test_view_reports_head_repo_and_auto_merge(self) -> None:
+        with fakes.installed(gitlab_cli()):
+            cr = gitlab().view(42)
+        self.assertEqual(
+            (cr["head_ref"], cr["head_repo"], cr["is_cross_repo"], cr["auto_merge"], cr["draft"]),
+            ("widget-cache", "gitlab.example.com/alice/widgets", True, True, False),
+        )
+
+    def test_view_same_project_and_unreadable_fork(self) -> None:
+        mr = fixture_json("gitlab/mr.json")
+        mr.update(source_project_id=77, merge_when_pipeline_succeeds=False, auto_merge_enabled=True, draft=True)
+        cli = gitlab_cli()
+        cli.handlers.insert(0, (glab(MR), reply(json.dumps(mr))))
+        with fakes.installed(cli):
+            cr = gitlab().view(42)
+        self.assertEqual(
+            (cr["head_repo"], cr["is_cross_repo"], cr["auto_merge"], cr["draft"]),
+            ("gitlab.example.com/acme/widgets", False, True, True),
+        )
+        cli = gitlab_cli()
+        cli.handlers.insert(0, (glab("projects/78"), reply(stderr="404 Not Found", code=1)))
+        with fakes.installed(cli):
+            cr = gitlab().view(42)
+        self.assertEqual((cr["head_repo"], cr["is_cross_repo"]), (None, True))
+
+    def test_rate_when_the_limit_is_used_up(self) -> None:
+        cli = Cli().on(glab("projects/acme%2Fwidgets", "--include"), reply(fixture("gitlab/project_headers_429.txt"), stderr="glab: 429 Too Many Requests (HTTP 429)", code=1))
+        with fakes.installed(cli):
+            rate = gitlab().rate()
+        self.assertEqual(rate, {
+            "forge": "gitlab", "host": "gitlab.example.com", "limited": True,
+            "limit": 2000, "remaining": 0, "reset": 1767225900, "retry_after": rate["retry_after"],
+        })
+        self.assertEqual(cli.count("glab"), 1)  # no retries
+
+    def test_rate_429_with_retry_after_only(self) -> None:
+        text = "HTTP/2.0 429 Too Many Requests\nRetry-After: 30\n\n"
+        with fakes.installed(Cli().on(glab("projects/acme%2Fwidgets", "--include"), reply(text, stderr="HTTP 429", code=1))):
+            rate = gitlab().rate()
+        self.assertEqual((rate["remaining"], rate["retry_after"], rate["limit"]), (0, 30, None))
+        self.assertGreater(rate["reset"], 1700000000)
+
+    def test_rate_other_failures_still_raise(self) -> None:
+        with fakes.installed(Cli().on(glab("projects/acme%2Fwidgets", "--include"), reply(stderr="404 Not Found", code=1))):
+            with self.assertRaises(forge.ForgeError):
+                gitlab().rate()
 
     def test_rate_without_headers(self) -> None:
         cli = Cli().on(glab("projects/acme%2Fwidgets", "--include"), reply(fixture("gitlab/project_headers_unlimited.txt")))

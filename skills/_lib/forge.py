@@ -32,6 +32,13 @@ A change request is a dict with these keys:
   state          open | merged | closed
   head, base     head commit SHA, base branch name
   base_sha       tip of the base branch now
+  head_ref       source branch name
+  head_repo      HOST/OWNER/NAME of the source repo (GitLab: HOST/source project
+                 path); null if unknown, for example a deleted fork
+  is_cross_repo  true when the source branch lives in another repo (a fork)
+  auto_merge     true when auto-merge (GitHub) or merge-when-pipeline-succeeds
+                 (GitLab) is set
+  draft          true for a draft PR or MR
   merge_state    GitHub's mergeStateStatus vocabulary (CLEAN, BEHIND, DIRTY,
                  BLOCKED, UNSTABLE, HAS_HOOKS, DRAFT, UNKNOWN). GitLab's
                  detailed_merge_status is mapped into it.
@@ -83,6 +90,9 @@ query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       url title state headRefOid baseRefName mergeStateStatus
+      isDraft headRefName isCrossRepository
+      headRepository { nameWithOwner }
+      autoMergeRequest { enabledAt }
       author { login }
       baseRef { target { oid } }
       comments(last: 100) { nodes { id url body createdAt author { login __typename } } }
@@ -160,8 +170,10 @@ def describe(args: list[str]) -> str:
 
 def run(
     args: list[str], allow: tuple[int, ...] = (0,), input_text: str | None = None, cwd: str | Path | None = None,
+    retry: bool = True,
 ) -> subprocess.CompletedProcess[str]:
-    """Run gh or glab. Retries transient failures (HTTP 5xx or 429, network) with backoff."""
+    """Run gh or glab. Retries transient failures (HTTP 5xx or 429, network) with backoff
+    unless retry is False."""
     delay = 2
     for attempt in range(5):
         try:
@@ -171,11 +183,11 @@ def run(
         except FileNotFoundError:
             raise ToolMissing(f"{args[0]} is not installed or not on PATH")
         transient = proc.returncode != 0 and bool(TRANSIENT.search(proc.stderr))
-        if not transient and proc.returncode in allow:
+        if proc.returncode in allow and (not transient or not retry):
             return proc
         lines = proc.stderr.strip().splitlines()
         message = lines[-1] if lines else f"{args[0]} exited {proc.returncode}"
-        if not transient or attempt == 4:
+        if not transient or not retry or attempt == 4:
             raise ForgeError(message, transient)
         log(f"{describe(args)}: {message}; retry in {delay}s")
         time.sleep(delay)
@@ -546,6 +558,10 @@ class GitHub(Forge):
             "number": number, "url": pr["url"], "title": pr.get("title"),
             "author": (pr.get("author") or {}).get("login") or "ghost", "viewer": data["viewer"]["login"],
             "state": pr["state"].lower(), "head": pr["headRefOid"], "base": pr["baseRefName"],
+            "head_ref": pr.get("headRefName"),
+            "head_repo": f"{self.host}/{pr['headRepository']['nameWithOwner']}" if pr.get("headRepository") else None,
+            "is_cross_repo": bool(pr.get("isCrossRepository")),
+            "auto_merge": pr.get("autoMergeRequest") is not None, "draft": bool(pr.get("isDraft")),
             "base_sha": ((pr.get("baseRef") or {}).get("target") or {}).get("oid"),
             "merge_state": merge_state, "mergeability": MERGEABILITY.get(merge_state, "unknown"),
             "comments": [github_comment(c) for c in pr["comments"]["nodes"]],
@@ -562,10 +578,15 @@ class GitHub(Forge):
         viewer = json.loads(self.api(["user"]).stdout)["login"]
         state = "merged" if pr.get("merged") else pr["state"]
         merge_state = (pr.get("mergeable_state") or "unknown").upper()
+        head_repo = (pr["head"].get("repo") or {}).get("full_name")
+        base_repo = (pr["base"].get("repo") or {}).get("full_name")
         return {
             "number": number, "url": pr["html_url"], "title": pr.get("title"),
             "author": pr["user"]["login"], "viewer": viewer, "state": state,
             "head": pr["head"]["sha"], "base": pr["base"]["ref"], "base_sha": None,
+            "head_ref": pr["head"].get("ref"), "head_repo": f"{self.host}/{head_repo}" if head_repo else None,
+            "is_cross_repo": bool(head_repo and base_repo and head_repo.lower() != base_repo.lower()),
+            "auto_merge": pr.get("auto_merge") is not None, "draft": bool(pr.get("draft")),
             "merge_state": merge_state, "mergeability": MERGEABILITY.get(merge_state, "unknown"),
             "comments": [], "reviews": [], "threads": [], "unresolved": [], "cursor": None, "partial": True,
         }
@@ -696,7 +717,7 @@ class GitLab(Forge):
 
     def api(
         self, path: str, method: str = "GET", body: Json | None = None, paginate: bool = False,
-        allow: tuple[int, ...] = (0,), include: bool = False,
+        allow: tuple[int, ...] = (0,), include: bool = False, retry: bool = True,
     ) -> subprocess.CompletedProcess[str]:
         args = ["glab", "api", "--hostname", self.host, path]
         args += ["-X", method] if method != "GET" else []
@@ -704,7 +725,7 @@ class GitLab(Forge):
         args += ["--include"] if include else []
         if body is not None:
             args += ["--input", "-", "-H", "Content-Type: application/json"]
-        return run(args, allow, json.dumps(body) if body is not None else None)
+        return run(args, allow, json.dumps(body) if body is not None else None, retry=retry)
 
     def get(self, path: str, paginate: bool = False) -> Any:
         if paginate:
@@ -746,11 +767,24 @@ class GitLab(Forge):
         merge_state = GITLAB_MERGE_STATE.get(mr.get("detailed_merge_status") or "", "BLOCKED")
         if mr.get("has_conflicts"):
             merge_state = "DIRTY"
+        source_id, target_id = mr.get("source_project_id"), mr.get("target_project_id")
+        cross = bool(source_id and target_id and source_id != target_id)
+        head_repo: str | None = f"{self.host}/{self.slug}"
+        if cross:
+            try:
+                head_repo = f"{self.host}/{self.get(f'projects/{source_id}')['path_with_namespace']}"
+            except (ForgeError, KeyError, TypeError):
+                head_repo = None  # a deleted or private source project
+        elif not source_id:
+            head_repo = None
         cr = {
             "number": number, "url": mr["web_url"], "title": mr.get("title"),
             "author": mr["author"]["username"], "viewer": self.whoami(),
             "state": {"opened": "open", "locked": "open"}.get(mr["state"], mr["state"]),
             "head": mr["sha"], "base": mr["target_branch"], "base_sha": base["commit"]["id"],
+            "head_ref": mr.get("source_branch"), "head_repo": head_repo, "is_cross_repo": cross,
+            "auto_merge": bool(mr.get("merge_when_pipeline_succeeds") or mr.get("auto_merge_enabled")),
+            "draft": bool(mr.get("draft") or mr.get("work_in_progress")),
             "merge_state": merge_state, "mergeability": MERGEABILITY.get(merge_state, "unknown"),
             "comments": comments, "reviews": [], "threads": threads,
             "unresolved": [t["comments"][0]["url"] for t in threads if not t["resolved"]],
@@ -823,12 +857,32 @@ class GitLab(Forge):
         self.api(f"{self.mr(number)}/discussions/{thread}", method="PUT", body={"resolved": True})
 
     def rate(self) -> Json:
-        """GitLab has no rate-limit endpoint. Its API answers with RateLimit-* headers."""
-        text = self.api(self.project, include=True).stdout
+        """GitLab has no rate-limit endpoint. Its API answers with RateLimit-* headers.
+        When the limit is used up the call itself gets a 429 (glab prints the headers
+        and exits 1); that is reported as remaining 0, not as an error."""
+        proc = self.api(self.project, include=True, allow=(0, 1), retry=False)
+        head = proc.stdout.replace("\r\n", "\n").split("\n\n", 1)[0]
         headers = {
             key.strip().lower(): value.strip()
-            for key, _, value in (line.partition(":") for line in text.split("\n\n", 1)[0].splitlines())
+            for key, _, value in (line.partition(":") for line in head.splitlines())
         }
+        if proc.returncode != 0:
+            first = head.splitlines()[0] if head else ""
+            if " 429" not in first and "429" not in proc.stderr:
+                lines = proc.stderr.strip().splitlines()
+                raise ForgeError(lines[-1] if lines else f"glab exited {proc.returncode}")
+            retry_after = int(headers["retry-after"]) if headers.get("retry-after", "").isdigit() else None
+            reset = int(headers["ratelimit-reset"]) if headers.get("ratelimit-reset", "").isdigit() else None
+            if reset is None and retry_after is not None:
+                reset = int(time.time()) + retry_after
+            if retry_after is None and reset is not None:
+                retry_after = max(0, reset - int(time.time()))
+            limit = headers.get("ratelimit-limit", "")
+            return {
+                "forge": "gitlab", "host": self.host, "limited": True,
+                "limit": int(limit) if limit.isdigit() else None, "remaining": 0,
+                "reset": reset, "retry_after": retry_after,
+            }
         if "ratelimit-remaining" not in headers:
             return {"forge": "gitlab", "host": self.host, "limited": False}
         return {

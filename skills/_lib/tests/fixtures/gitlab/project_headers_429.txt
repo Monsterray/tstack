@@ -1,0 +1,9 @@
+HTTP/2.0 429 Too Many Requests
+Content-Type: text/plain
+Ratelimit-Limit: 2000
+Ratelimit-Observed: 2000
+Ratelimit-Remaining: 0
+Ratelimit-Reset: 1767225900
+Retry-After: 42
+
+Retry later
