@@ -24,7 +24,7 @@ on an account shares one rate limit.
 | Harness | Watcher |
 |---|---|
 | T3 Code | `watch_pull_request` |
-| Claude Code desktop app | The app's own PR monitor, when the PR is bound to it. Never also run `pr-wait`. |
+| Claude Code desktop app | The app's own PR monitor. If the PR is not bound to the session yet, bind it first. Never also run `pr-wait`. |
 | Claude Code CLI | `pr-wait`, run with the Monitor tool |
 | Codex, anything else | `pr-wait`, run as one long command |
 
