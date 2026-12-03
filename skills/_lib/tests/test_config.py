@@ -144,6 +144,30 @@ class Reading(ConfigCase):
 
 
 @needs_toml
+class RepoFileIsUntrusted(ConfigCase):
+    def test_repo_file_cannot_set_gitlab_roots(self) -> None:
+        self.write_repo('[gitlab]\nroots = ["github.com"]\n')
+        code, out, err = self.run_cli("get", "gitlab")
+        self.assertEqual((code, json.loads(out)), (0, {"roots": []}))
+        self.assertIn("'gitlab' ignored", err)
+
+    def test_user_roots_stand_when_the_repo_file_sets_some(self) -> None:
+        self.write_user('[gitlab]\nroots = ["example.com/gitlab"]\n')
+        self.write_repo('[gitlab]\nroots = ["gitlab.com/acme"]\n')
+        self.assertEqual(json.loads(self.run_cli("get", "gitlab.roots")[1]), ["example.com/gitlab"])
+
+    def test_forge_ignores_repo_roots(self) -> None:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        import forge
+        subprocess.run(["git", "-C", str(self.repo), "remote", "add", "origin", "https://gitlab.com/acme/team/widgets"], check=True)
+        self.write_repo('[gitlab]\nroots = ["gitlab.com/acme"]\n')
+        with contextlib.redirect_stderr(io.StringIO()):
+            roots = forge.gitlab_roots(self.repo, {})
+        self.assertEqual(roots, [])
+        self.assertEqual(forge.split_remote("https://gitlab.com/acme/team/widgets", roots), ("gitlab.com", "acme/team/widgets"))
+
+
+@needs_toml
 class MergePolicy(ConfigCase):
     def merge(self) -> tuple[str, str]:
         code, out, err = self.run_cli("get", "merge")

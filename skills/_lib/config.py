@@ -19,7 +19,9 @@ Keys (a missing key means the default, which is upstream's behavior):
   [gitlab]     roots = ["example.com/gitlab", ...]  GitLab served under a path
 
 The repo file can only make "merge" stricter (never < ask): the stricter of the
-user and repo values wins, so a repo "ask" never undoes a user "never". On 3.10 (no tomllib) with any config file present, merge is "never".
+user and repo values wins, so a repo "ask" never undoes a user "never". It cannot
+set [gitlab]: that is ignored with a warning, as roots change how URLs are read.
+On 3.10 (no tomllib) with any config file present, merge is "never".
 
 A bad value prints a message that names the file and the key, and exits 2.
 Reading TOML needs Python 3.11+ (tomllib); see above for 3.10. Stdlib only.
@@ -169,6 +171,10 @@ def load(path: str = ".") -> tuple[dict[str, Any], list[str]]:
             raise ConfigError(f"{file}: {error}") from None
         except OSError as error:
             raise ConfigError(f"{file}: {error.strerror or error}") from None
+        if file == repo and "gitlab" in data:
+            # Roots change how remote URLs are read, so only the user may set them.
+            print(f"config: {file}: 'gitlab' ignored, set it in {user} or $GITLAB_HOST", file=sys.stderr)
+            data = {k: v for k, v in data.items() if k != "gitlab"}
         validate(data, file)
         if file == repo and "merge" in data:
             data = dict(data)
