@@ -64,6 +64,7 @@ def gitlab_cli() -> Cli:
     cli.on(glab(MR), reply(fixture("gitlab/mr.json")))
     cli.on(glab("projects/acme%2Fwidgets/repository/branches/main"), reply(fixture("gitlab/branch.json")))
     cli.on(glab("projects/77/pipelines/3002/jobs?per_page=100"), reply(fixture("gitlab/jobs_page1.json") + fixture("gitlab/jobs_page2.json")))
+    cli.on(glab("projects/77/pipelines/3002/bridges?per_page=100"), reply("[]"))
     cli.on(lambda argv: argv[:3] == ["glab", "api", "projects/acme%2Fwidgets/repository/compare?from=" + argv[2].split("from=")[-1]] and "repository/compare" in argv[2], reply(fixture("gitlab/compare.json")))
     cli.on(lambda argv: "/repository/commits/" in argv[2] and "/statuses" in argv[2], reply("[]"))
     cli.on(glab("projects/acme%2Fwidgets/merge_requests", "-X", "POST"), reply(fixture("gitlab/mr_created.json")))
@@ -872,6 +873,7 @@ class GitLabTests(Quiet):
         cli.handlers.insert(0, (glab(MR), reply(json.dumps(mr))))
         cli.handlers.insert(0, (glab("projects/77/pipelines/3002/jobs?per_page=100"), reply(stderr="404 Not Found", code=1)))
         cli.handlers.insert(0, (glab("projects/91/pipelines/3002/jobs?per_page=100"), reply(fixture("gitlab/jobs_page1.json") + fixture("gitlab/jobs_page2.json"))))
+        cli.on(glab("projects/91/pipelines/3002/bridges?per_page=100"), reply("[]"))
         with fakes.installed(cli):
             checks = gitlab().checks(42)
         self.assertEqual({row["bucket"] for row in checks.values()} & {"fail", "pass"}, {"fail", "pass"})

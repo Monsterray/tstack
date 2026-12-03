@@ -46,6 +46,7 @@ def real_gitlab_cli(jobs: str | None = None, statuses: str | None = None) -> Cli
         glab(f"{PROJECT}/repository/compare?from={REAL_HEAD}&to={REAL_BASE}"), reply(fixture("gitlab/real_compare.json")),
     )
     cli.on(glab("projects/294/pipelines/286/jobs?per_page=100"), reply(jobs or fixture("gitlab/real_jobs.json")))
+    cli.on(glab("projects/294/pipelines/286/bridges?per_page=100"), reply("[]"))
     cli.on(glab(f"projects/294/repository/commits/{REAL_HEAD}/statuses?per_page=100"), reply(statuses or "[]"))
     cli.on(glab("user"), reply(fixture("gitlab/real_user.json")))
     return cli
@@ -189,6 +190,73 @@ class ExternalStatusTests(Quiet):
         for rows in ([first, second], [second, first]):
             with fakes.installed(real_gitlab_cli(json.dumps(jobs), json.dumps(rows))):
                 self.assertEqual(REAL.checks(1)[statuses[1]["name"]]["bucket"], "pass")
+
+
+class BridgeTests(Quiet):
+    """A bridge job (real_bridges.json: `child`, downstream pipeline 288 in project 294)."""
+
+    def checks(self, jobs: str = "success", child_jobs: list | None = None, bridge: dict | None = None,
+               child_reply: object = None) -> dict:
+        own = fixture_json("gitlab/real_jobs.json")
+        own[0]["status"] = jobs
+        bridges = [bridge or fixture_json("gitlab/real_bridges.json")[0]]
+        cli = real_gitlab_cli(json.dumps(own))
+        cli.handlers.insert(0, (glab("projects/294/pipelines/286/bridges?per_page=100"), reply(json.dumps(bridges))))
+        cli.handlers.insert(0, (
+            glab("projects/294/pipelines/288/jobs?per_page=100"),
+            child_reply or reply(json.dumps(child_jobs if child_jobs is not None else [])),
+        ))
+        with fakes.installed(cli):
+            self.cli = cli
+            return REAL.checks(1)
+
+    def child_job(self, name: str, status: str, **extra: object) -> dict:
+        return {"id": 900, "name": name, "status": status, "allow_failure": False,
+                "web_url": "https://gitlab.example.com/alice/tstack-sandbox/-/jobs/900", **extra}
+
+    def test_a_failed_child_job_is_a_named_check(self) -> None:
+        checks = self.checks(child_jobs=[self.child_job("unit", "failed"), self.child_job("lint", "success")])
+        self.assertEqual(
+            {n: c["bucket"] for n, c in checks.items()},
+            {"test": "pass", "child / unit": "fail", "child / lint": "pass"},
+        )
+        self.assertEqual(forge.rollup(checks), "fail")
+
+    def test_a_green_job_with_a_pending_child_is_pending(self) -> None:
+        checks = self.checks(child_jobs=[self.child_job("unit", "running")])
+        self.assertEqual(forge.rollup(checks), "pending")
+
+    def test_a_downstream_pipeline_without_jobs_is_the_bridge_check(self) -> None:
+        checks = self.checks(child_jobs=[])
+        self.assertEqual(checks["child"]["bucket"], "pending")
+        self.assertEqual(checks["child"]["link"], "https://gitlab.example.com/alice/tstack-sandbox/-/pipelines/288")
+        self.assertEqual(forge.rollup(checks), "pending")
+
+    def test_a_bridge_without_a_downstream_pipeline_is_pending(self) -> None:
+        bridge = dict(fixture_json("gitlab/real_bridges.json")[0], downstream_pipeline=None)
+        for status in ("created", "pending", "running", "success"):
+            with self.subTest(status=status):
+                checks = self.checks(bridge=dict(bridge, status=status))
+                self.assertEqual(checks["child"]["bucket"], "pending")
+        self.assertEqual(self.checks(bridge=dict(bridge, status="failed"))["child"]["bucket"], "fail")
+
+    def test_an_allowed_failure_in_the_child_passes(self) -> None:
+        checks = self.checks(child_jobs=[self.child_job("unit", "failed", allow_failure=True)])
+        self.assertEqual(checks["child / unit"]["bucket"], "pass")
+
+    def test_an_unreadable_downstream_project_falls_back_to_the_pipeline_status(self) -> None:
+        checks = self.checks(child_reply=reply(stderr="glab: 404 Not Found (HTTP 404)", code=1))
+        self.assertEqual(checks["child"]["bucket"], "pending")
+
+    def test_a_transient_error_reading_the_child_is_raised(self) -> None:
+        with self.assertRaises(forge.ForgeError):
+            self.checks(child_reply=reply(stderr="glab: HTTP 503", code=1))
+
+    def test_calls_are_bounded(self) -> None:
+        self.checks(child_jobs=[self.child_job("unit", "success")])
+        paths = [a[2] for a in (c for c in self.cli.calls) if a[:2] == ["glab", "api"]]
+        self.assertEqual(sum("/bridges" in p for p in paths), 1)
+        self.assertEqual(sum("/jobs" in p for p in paths), 2)
 
 
 class Http429Tests(unittest.TestCase):

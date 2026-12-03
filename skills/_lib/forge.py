@@ -62,7 +62,8 @@ A change request is a dict with these keys:
 
 Checks are dicts of name, bucket (pass, fail, cancel, pending, skipping), link
 and description. On GitHub they are the check runs and statuses of the head. On
-GitLab they are the jobs of the head pipeline and the external commit statuses of
+GitLab they are the jobs of the head pipeline (and of the pipelines its bridge jobs
+trigger, named "bridge / job") and the external commit statuses of
 the head.
 
 The CLI `view` command adds `behind_by` (commits on the base branch that the
@@ -933,6 +934,10 @@ class GitLab(Forge):
             if bucket == "fail" and job.get("allow_failure"):
                 bucket = "pass"
             rows.append({"name": job["name"], "bucket": bucket, "link": job.get("web_url") or "", "description": job["status"]})
+        # A bridge job triggers a child or downstream pipeline. Its jobs count as
+        # checks named `<bridge> / <job>`. One level only.
+        for bridge in self.get(f"{owner}/pipelines/{pipeline['id']}/bridges", paginate=True):
+            rows += self.bridge_rows(bridge)
         # External statuses (Jenkins and other CI) are not jobs of the pipeline.
         # The endpoint lists every pipeline on the commit: keep this pipeline's
         # rows (and rows with no pipeline), then the newest row of each name.
@@ -965,6 +970,46 @@ class GitLab(Forge):
                 "link": pipeline.get("web_url") or "", "description": pipeline["status"],
             })
         return collapse(rows)
+
+    def bridge_rows(self, bridge: Json) -> list[Json]:
+        """The checks of one bridge job: its downstream pipeline's jobs, or the
+        bridge itself while there is no downstream pipeline (or no job in it) to read."""
+        name, link = bridge["name"], bridge.get("web_url") or ""
+        down = bridge.get("downstream_pipeline")
+        if not down:
+            # Not started yet (created, pending, manual...) reads as pending, never as green.
+            status = bridge["status"]
+            bucket = job_bucket(status)
+            if bucket == "pass":
+                bucket = "pending"
+            elif bucket == "fail" and bridge.get("allow_failure"):
+                bucket = "pass"
+            return [{"name": name, "bucket": bucket, "link": link, "description": status}]
+        rows = []
+        try:
+            project = f"projects/{down['project_id']}" if down.get("project_id") else self.project
+            jobs = self.get(f"{project}/pipelines/{down['id']}/jobs", paginate=True)
+        except ForgeError as error:
+            if error.transient:
+                raise
+            jobs = []  # a private downstream project
+        for job in jobs:
+            bucket = job_bucket(job["status"])
+            if bucket == "fail" and job.get("allow_failure"):
+                bucket = "pass"
+            rows.append({
+                "name": f"{name} / {job['name']}", "bucket": bucket,
+                "link": job.get("web_url") or "", "description": job["status"],
+            })
+        if not rows:
+            bucket = job_bucket(down["status"])
+            if bucket == "fail" and bridge.get("allow_failure"):
+                bucket = "pass"
+            rows.append({
+                "name": name, "bucket": bucket, "link": down.get("web_url") or link,
+                "description": down["status"],
+            })
+        return rows
 
     def files(self, number: int) -> list[str]:
         diffs = self.get(f"{self.mr(number)}/diffs", paginate=True)

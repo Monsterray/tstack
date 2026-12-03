@@ -227,6 +227,8 @@ def gitlab_api(world: World, argv: list[str], _input: str | None) -> Any:
         return reply(json.dumps([{"id": 3000, "sha": poll["head"], "status": status, "web_url": world.url(7, "#pipeline")}]))
     if rest.startswith("/pipelines/3000/jobs"):
         return reply(json.dumps(gitlab_jobs(poll)))
+    if rest.startswith("/pipelines/3000/bridges"):
+        return reply("[]")
     if rest.startswith("/repository/commits/") and "/statuses" in rest:
         return reply("[]")
     if rest.startswith("/merge_requests/7/diffs"):
