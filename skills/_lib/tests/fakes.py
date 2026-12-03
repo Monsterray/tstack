@@ -50,15 +50,20 @@ class Cli:
         self.handlers: list[tuple[Any, Any]] = []
         self.calls: list[list[str]] = []
         self.inputs: list[str | None] = []
+        self.cwds: list[Any] = []
+        self.hostnames: list[str] = []  # the value of each `--hostname`, in order
 
     def on(self, match: tuple[str, ...] | Callable[[list[str]], bool], answer: Any) -> Cli:
         self.handlers.append((match, answer))
         return self
 
     def __call__(self, argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        argv = normalize([str(a) for a in argv])
+        argv = [str(a) for a in argv]
+        self.hostnames += [argv[i + 1] for i, part in enumerate(argv[:-1]) if part == "--hostname"]
+        argv = normalize(argv)
         self.calls.append(argv)
         self.inputs.append(kwargs.get("input"))
+        self.cwds.append(kwargs.get("cwd"))
         for match, answer in self.handlers:
             hit = match(argv) if callable(match) else tuple(argv[: len(match)]) == match
             if hit:

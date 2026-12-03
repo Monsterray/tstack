@@ -10,10 +10,18 @@
   forge.py rate
 
 Every command takes [--repo [HOST/]SLUG] [--forge github|gitlab] [--path DIR].
-<cr> is a change request number or URL. Without --repo, the forge, host and slug
-come from the push remote of the checkout in --path (default: the current
-directory). Output is JSON on stdout. Errors go to stderr and exit 1; bad
-arguments exit 2.
+<cr> is a change request number or URL. Output is JSON on stdout (UTF-8). Errors
+go to stderr and exit 1; bad arguments exit 2.
+
+Which repo a command acts on:
+  --repo HOST/SLUG   exactly that.
+  --repo SLUG        on GitHub, $GH_HOST or github.com, whatever the checkout
+                     is. With --forge gitlab, the host of the checkout.
+  no --repo          GitHub: what `gh repo view` resolves in --path. That is
+                     $GH_REPO, else the remote that `gh repo set-default` chose,
+                     else the only GitHub remote. In a fork checkout it is the
+                     parent repo when gh resolved it so. GitLab: the push remote
+                     of the checkout (glab has no resolved default to ask).
 
 This module is the only place in tstack that runs `gh` or `glab`. Scripts import
 it; skills run it. `glab` defaults to gitlab.com, so every glab call passes the
@@ -43,6 +51,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -50,7 +59,7 @@ import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 from urllib.parse import quote, urlsplit
 
 Json = dict[str, Any]
@@ -134,6 +143,10 @@ class UsageError(ForgeError):
     """The caller gave something that is not a change request or repo."""
 
 
+class ToolMissing(ForgeError):
+    """gh or glab is not installed."""
+
+
 def log(message: str) -> None:
     print(f"forge: {message}", file=sys.stderr, flush=True)
 
@@ -144,14 +157,18 @@ def describe(args: list[str]) -> str:
     return " ".join(words[:3])
 
 
-def run(args: list[str], allow: tuple[int, ...] = (0,), input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+def run(
+    args: list[str], allow: tuple[int, ...] = (0,), input_text: str | None = None, cwd: str | Path | None = None,
+) -> subprocess.CompletedProcess[str]:
     """Run gh or glab. Retries transient failures (HTTP 5xx or 429, network) with backoff."""
     delay = 2
     for attempt in range(5):
         try:
-            proc = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", input=input_text)
+            proc = subprocess.run(
+                args, capture_output=True, text=True, encoding="utf-8", errors="replace", input=input_text, cwd=cwd,
+            )
         except FileNotFoundError:
-            raise ForgeError(f"{args[0]} is not installed or not on PATH")
+            raise ToolMissing(f"{args[0]} is not installed or not on PATH")
         transient = proc.returncode != 0 and bool(TRANSIENT.search(proc.stderr))
         if not transient and proc.returncode in allow:
             return proc
@@ -322,23 +339,61 @@ def parse_url(raw: str) -> tuple[Repo, int] | None:
     return None
 
 
-def repo_of(repo: str | None, forced: str | None = None, path: str | Path = ".") -> Repo:
-    """The repo for `repo` (SLUG or HOST/SLUG), or for the push remote of `path`
-    when `repo` is not given. A SLUG without a checkout to take the host from
-    means github.com."""
+def host_of_url(url: str) -> str:
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    return f"{host}:{parts.port}" if parts.port else host
+
+
+def gh_repo(path: str | Path, env: Mapping[str, str]) -> Repo:
+    """The repo `gh` itself resolves for the checkout in `path`: $GH_REPO, else the
+    remote that `gh repo set-default` chose (the parent repo in a fork), else the
+    only GitHub remote. The old pr-wait asked `gh repo view` the same way."""
+    named = env.get("GH_REPO", "").strip()
+    if named:
+        parts = named.split("/")
+        if len(parts) > 2:
+            return Repo("github", parts[0].lower(), "/".join(parts[1:]))
+        return Repo("github", (env.get("GH_HOST") or "github.com").lower(), named)
+    data = json.loads(run(["gh", "repo", "view", "--json", "nameWithOwner,url"], cwd=path).stdout)
+    return Repo("github", host_of_url(data["url"]), data["nameWithOwner"])
+
+
+def repo_of(repo: str | None, forced: str | None = None, path: str | Path = ".", env: Mapping[str, str] | None = None) -> Repo:
+    """The repo that a command acts on. See the top of this file.
+
+    With `repo` (SLUG or HOST/SLUG) the checkout does not matter, except that a
+    bare SLUG in a GitLab checkout (or with forced == "gitlab") takes the
+    checkout's host. Without it: GitHub asks gh, GitLab uses the push remote."""
+    env = os.environ if env is None else env
     try:
-        here = detect(path, forced)
+        here: Repo | None = detect(path, forced)
+        why = None
     except ForgeError as error:
-        if not repo:
-            raise UsageError(f"no --repo given and the current directory has no GitHub or GitLab repo ({error})")
-        here = Repo(forced or "github", "github.com", "")
-    if not repo:
+        here, why = None, error
+    if repo:
+        parts = repo.split("/")
+        if len(parts) > 2 and "." in parts[0]:  # HOST/SLUG, as gh and glab write it
+            host, repo = parts[0].lower(), "/".join(parts[1:])
+            return Repo(forced or forge_of(host), host, repo)
+        if here and here.forge == "gitlab":
+            return Repo("gitlab", here.host, repo)
+        if forced == "gitlab":
+            return Repo("gitlab", "gitlab.com", repo)
+        host = (env.get("GH_HOST") or "github.com").lower()
+        return Repo("github", host, repo)
+    if here and here.forge == "gitlab":
         return here
-    parts = repo.split("/")
-    host = here.host
-    if len(parts) > 2 and "." in parts[0]:  # HOST/SLUG, as gh and glab write it
-        host, repo = parts[0].lower(), "/".join(parts[1:])
-    return Repo(forced or forge_of(host), host, repo)
+    if here is None and not env.get("GH_REPO"):
+        raise UsageError(f"no --repo given and the current directory has no GitHub or GitLab repo ({why})")
+    try:
+        return gh_repo(path, env)
+    except ToolMissing:
+        if here is None:
+            raise UsageError("no --repo given and gh is not installed or not on PATH")
+        return here
+    except ForgeError as error:
+        raise UsageError(f"no --repo given and gh cannot tell which repo this is ({error}). Pass --repo or run `gh repo set-default`.")
 
 
 def locate(raw: str, repo: str | None = None, forced: str | None = None, path: str | Path = ".") -> tuple[Forge, int]:
@@ -437,7 +492,9 @@ class GitHub(Forge):
 
     @property
     def target(self) -> str:
-        return self.slug if self.host == "github.com" else f"{self.host}/{self.slug}"
+        """HOST/OWNER/NAME for `-R`. Always with the host, so that `gh pr` and
+        `gh api --hostname` use the same host whatever $GH_HOST says."""
+        return f"{self.host}/{self.slug}"
 
     def api(self, args: list[str], allow: tuple[int, ...] = (0,), input_text: str | None = None) -> subprocess.CompletedProcess[str]:
         return run(["gh", "api", "--hostname", self.host, *args], allow, input_text)
@@ -788,9 +845,21 @@ def connect(repo: Repo) -> Forge:
 # --- command line -----------------------------------------------------------
 
 
+def use_utf8() -> None:
+    """Make stdout and stderr UTF-8. Python on Windows writes the console code
+    page (cp1252) to a pipe, and a character outside it, such as an emoji, raises
+    UnicodeEncodeError. Characters that still do not encode become `?`."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def read_body(name: str) -> str:
+    """A body from a file, or from stdin for `-`. Both are UTF-8. stdin is read as
+    bytes because Windows would decode a pipe with the console code page."""
     if name == "-":
-        return sys.stdin.read()
+        stream = getattr(sys.stdin, "buffer", None)
+        return stream.read().decode("utf-8", errors="replace") if stream else sys.stdin.read()
     return Path(name).read_text(encoding="utf-8")
 
 
@@ -867,6 +936,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--new")
     sub.add_parser("rate", parents=[common], help="API rate limit left")
     args = parser.parse_args(argv)
+    use_utf8()
     try:
         print(json.dumps(command(args), indent=2))
     except UsageError as error:

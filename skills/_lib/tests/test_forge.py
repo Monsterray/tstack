@@ -198,12 +198,55 @@ class DetectTests(unittest.TestCase):
             self.assertEqual(forge.detect(root, "gitlab").forge, "gitlab")
 
 
-class LocateTests(unittest.TestCase):
+REAL_RUN = subprocess.run
+
+
+def checkout_cli() -> Cli:
+    """git runs for real. `gh repo view` is emulated from the checkout it runs in:
+    the remote marked `gh-resolved = base`, else the only remote."""
+    cli = Cli()
+
+    def view(_argv: list[str], _input: str | None) -> subprocess.CompletedProcess[str]:
+        root = cli.cwds[-1]
+        def git(*args: str) -> str:
+            return REAL_RUN(["git", "-C", str(root), *args], capture_output=True, text=True).stdout.strip()
+        resolved = git("config", "--get-regexp", r"remote\..*\.gh-resolved").split()
+        remotes = git("remote").split()
+        name = resolved[0].split(".")[1] if resolved[1:] == ["base"] else remotes[0] if len(remotes) == 1 else None
+        if name is None:
+            return reply(stderr="multiple remotes, run gh repo set-default", code=1)
+        host, slug = forge.split_remote(git("remote", "get-url", name))
+        return reply(json.dumps({"nameWithOwner": slug, "url": f"https://{host}/{slug}"}))
+
+    cli.on(lambda argv: argv[0] == "git", lambda argv, _i: REAL_RUN(argv, capture_output=True, text=True))
+    cli.on(("gh", "repo", "view"), view)
+    return cli
+
+
+def make_checkout(root: str, **remotes: str) -> str:
+    subprocess.run(["git", "-C", root, "init", "-q", "-b", "work"], check=True)
+    for name, url in remotes.items():
+        subprocess.run(["git", "-C", root, "remote", "add", name, url], check=True)
+    return root
+
+
+class CleanEnv(unittest.TestCase):
+    """Tests that must not see the developer's GH_REPO or GH_HOST."""
+
+    def setUp(self) -> None:
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("GH_REPO", None)
+        os.environ.pop("GH_HOST", None)
+
+
+class LocateTests(CleanEnv):
     def test_number_uses_the_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as root:
-            subprocess.run(["git", "-C", root, "init", "-q"], check=True)
-            subprocess.run(["git", "-C", root, "remote", "add", "origin", "https://github.com/acme/widgets.git"], check=True)
-            client, number = forge.locate("#42", path=root)
+            make_checkout(root, origin="https://github.com/acme/widgets.git")
+            with fakes.installed(checkout_cli()):
+                client, number = forge.locate("#42", path=root)
         self.assertIsInstance(client, forge.GitHub)
         self.assertEqual((client.slug, number), ("acme/widgets", 42))
 
@@ -243,6 +286,120 @@ class LocateTests(unittest.TestCase):
             for raw, repo in (("abc", None), ("0", "acme/widgets"), ("5", "widgets"), ("5", None)):
                 with self.subTest(raw=raw, repo=repo), self.assertRaises(forge.UsageError):
                     forge.locate(raw, repo=repo, path=empty)
+
+
+class RepoOfTests(CleanEnv):
+    FORK = "https://github.com/me/widgets.git"
+    PARENT = "https://github.com/acme/widgets.git"
+
+    def fork_checkout(self, root: str, resolved: bool = True) -> str:
+        make_checkout(root, origin=self.FORK, upstream=self.PARENT)
+        if resolved:
+            subprocess.run(["git", "-C", root, "config", "remote.upstream.gh-resolved", "base"], check=True)
+        return root
+
+    def test_a_fork_checkout_resolves_to_the_parent(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            self.fork_checkout(root)
+            cli = checkout_cli()
+            with fakes.installed(cli):
+                client, number = forge.locate("30", path=root)
+                repo = forge.repo_of(None, path=root)
+        self.assertEqual((client.host, client.slug, number), ("github.com", "acme/widgets", 30))
+        self.assertEqual(repo, forge.Repo("github", "github.com", "acme/widgets"))
+        self.assertEqual(str(cli.cwds[-1]), root)  # gh runs in the checkout
+
+    def test_the_push_remote_is_not_used_for_github(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            self.fork_checkout(root)
+            subprocess.run(["git", "-C", root, "config", "remote.pushDefault", "origin"], check=True)
+            self.assertEqual(forge.detect(root).slug, "me/widgets")
+            with fakes.installed(checkout_cli()):
+                self.assertEqual(forge.repo_of(None, path=root).slug, "acme/widgets")
+
+    def test_gh_failure_is_a_usage_error_not_a_guess(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            self.fork_checkout(root, resolved=False)
+            with fakes.installed(checkout_cli()), self.assertRaises(forge.UsageError) as caught:
+                forge.repo_of(None, path=root)
+        self.assertIn("gh repo set-default", str(caught.exception))
+
+    def test_gh_repo_env_overrides_without_calling_gh(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            self.fork_checkout(root)
+            cli = checkout_cli()
+            with fakes.installed(cli), mock.patch.dict(os.environ, {"GH_REPO": "other/thing"}):
+                self.assertEqual(forge.repo_of(None, path=root), forge.Repo("github", "github.com", "other/thing"))
+            self.assertEqual(cli.count("gh"), 0)
+            with fakes.installed(cli), mock.patch.dict(os.environ, {"GH_REPO": "ghe.example.com/other/thing"}):
+                self.assertEqual(forge.repo_of(None, path=root), forge.Repo("github", "ghe.example.com", "other/thing"))
+            with fakes.installed(cli), mock.patch.dict(os.environ, {"GH_REPO": "other/thing", "GH_HOST": "ghe.example.com"}):
+                self.assertEqual(forge.repo_of(None, path=root).host, "ghe.example.com")
+
+    def test_gh_repo_env_works_without_a_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as empty, mock.patch.dict(os.environ, {"GH_REPO": "other/thing"}):
+            self.assertEqual(forge.repo_of(None, path=empty).slug, "other/thing")
+
+    def test_a_missing_gh_falls_back_to_the_push_remote(self) -> None:
+        def run(argv, **kw):
+            if argv[0] == "gh":
+                raise FileNotFoundError
+            return REAL_RUN(argv, **kw)
+        with tempfile.TemporaryDirectory() as root:
+            self.fork_checkout(root)
+            with mock.patch("subprocess.run", run):
+                self.assertEqual(forge.repo_of(None, path=root).slug, "me/widgets")
+
+    def test_no_checkout_and_no_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as empty, self.assertRaises(forge.UsageError):
+            forge.repo_of(None, path=empty)
+
+    def test_a_bare_repo_means_github_com_whatever_the_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            make_checkout(root, origin="https://github.example.org/acme/widgets.git")
+            self.assertEqual(forge.repo_of("acme/widgets", path=root), forge.Repo("github", "github.com", "acme/widgets"))
+
+    def test_a_bare_repo_follows_gh_host(self) -> None:
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"GH_HOST": "GHE.example.com"}):
+            make_checkout(root, origin="https://github.com/acme/widgets.git")
+            client, _ = forge.locate("5", repo="acme/widgets", path=root)
+        self.assertEqual((client.host, client.slug), ("ghe.example.com", "acme/widgets"))
+        self.assertEqual(client.target, "ghe.example.com/acme/widgets")
+
+    def test_host_prefix_beats_gh_host(self) -> None:
+        with tempfile.TemporaryDirectory() as empty, mock.patch.dict(os.environ, {"GH_HOST": "ghe.example.com"}):
+            self.assertEqual(
+                forge.repo_of("github.example.org/acme/widgets", path=empty),
+                forge.Repo("github", "github.example.org", "acme/widgets"),
+            )
+
+    def test_a_bare_repo_in_a_gitlab_checkout_keeps_the_gitlab_host(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            make_checkout(root, origin="git@gitlab.example.com:me/widgets.git")
+            self.assertEqual(forge.repo_of("acme/widgets", path=root), forge.Repo("gitlab", "gitlab.example.com", "acme/widgets"))
+
+    def test_forge_flag_forces_the_forge_for_a_bare_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as empty:
+            self.assertEqual(forge.repo_of("acme/widgets", "gitlab", empty), forge.Repo("gitlab", "gitlab.com", "acme/widgets"))
+
+    def test_gitlab_checkout_uses_the_push_remote_without_asking_gh(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            make_checkout(root, origin="git@gitlab.example.com:me/widgets.git", upstream="git@gitlab.example.com:acme/widgets.git")
+            cli = checkout_cli()
+            with fakes.installed(cli):
+                self.assertEqual(forge.repo_of(None, path=root), forge.Repo("gitlab", "gitlab.example.com", "me/widgets"))
+            self.assertEqual(cli.count("gh"), 0)
+
+    def test_every_github_call_uses_one_host(self) -> None:
+        repo = forge.Repo("github", "ghe.example.com", "acme/widgets")
+        cli = github_cli()
+        with fakes.installed(cli), mock.patch.dict(os.environ, {"GH_HOST": "github.com"}):
+            client = forge.GitHub(repo)
+            client.exists(42)
+            client.view(42)
+        pr_view = next(c for c in cli.calls if c[:3] == ["gh", "pr", "view"])
+        self.assertEqual(pr_view[pr_view.index("-R") + 1], "ghe.example.com/acme/widgets")
+        self.assertEqual(cli.hostnames, ["ghe.example.com"])
 
 
 class GitHubTests(Quiet):
@@ -396,6 +553,9 @@ class GitHubTests(Quiet):
                 github().exists(42)
         self.assertFalse(caught.exception.transient)
 
+    def test_target_always_carries_the_host(self) -> None:
+        self.assertEqual(github().target, "github.com/acme/widgets")
+
     def test_ghe_target(self) -> None:
         self.assertEqual(forge.GitHub(forge.Repo("github", "ghe.example.com", "acme/widgets")).target, "ghe.example.com/acme/widgets")
 
@@ -406,7 +566,7 @@ class GitHubTests(Quiet):
         self.assertEqual(url, "https://github.com/acme/widgets/pull/43")
         self.assertEqual(
             cli.calls[0],
-            ["gh", "pr", "create", "-R", "acme/widgets", "--title", "Add docs", "--body-file", "-", "--base", "main", "--head", "docs", "--draft"],
+            ["gh", "pr", "create", "-R", "github.com/acme/widgets", "--title", "Add docs", "--body-file", "-", "--base", "main", "--head", "docs", "--draft"],
         )
         self.assertEqual(cli.inputs[0], "Body")
 
@@ -416,7 +576,7 @@ class GitHubTests(Quiet):
         with fakes.installed(cli):
             self.assertEqual(github().comment(42, "Hello"), "https://github.com/acme/widgets/pull/42#issuecomment-9")
             self.assertEqual(github().comment(42, "Hi", "PRRT_1"), "https://x/r1")
-        self.assertEqual(cli.calls[0], ["gh", "pr", "comment", "42", "-R", "acme/widgets", "--body-file", "-"])
+        self.assertEqual(cli.calls[0], ["gh", "pr", "comment", "42", "-R", "github.com/acme/widgets", "--body-file", "-"])
         self.assertIn("thread=PRRT_1", cli.calls[1])
         self.assertIn("body=Hi", cli.calls[1])
 
@@ -747,6 +907,37 @@ class CliTests(Quiet):
         code, _, err = self.call(Cli(), "view", "not-a-number", *self.GH)
         self.assertEqual(code, 2)
         self.assertIn("not a PR number", err)
+
+
+class Utf8Tests(unittest.TestCase):
+    """Real processes with stdin and stdout as pipes and no UTF-8 setting in the
+    environment, the way Claude Code's Monitor tool runs a script on Windows."""
+
+    TEXT = "ship it \U0001F680 café — 日本語"
+
+    def child(self, code: str, stdin: bytes = b"") -> subprocess.CompletedProcess[bytes]:
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+        return subprocess.run(
+            [sys.executable, "-c", code], input=stdin, capture_output=True, env=env, cwd=str(HERE.parent), timeout=60,
+        )
+
+    def test_read_body_decodes_piped_stdin_as_utf8(self) -> None:
+        code = "import sys, forge; sys.stdout.buffer.write(forge.read_body('-').encode('utf-8'))"
+        proc = self.child(code, self.TEXT.encode("utf-8"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.decode("utf-8"), self.TEXT)
+
+    def test_use_utf8_lets_a_pipe_carry_any_character(self) -> None:
+        code = f"import forge; forge.use_utf8(); print({self.TEXT!a})"
+        proc = self.child(code)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.decode("utf-8").strip(), self.TEXT)
+
+    def test_use_utf8_replaces_what_cannot_be_encoded(self) -> None:
+        code = "import forge; forge.use_utf8(); print('a\\ud800b')"
+        proc = self.child(code)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.decode("utf-8").strip(), "a?b")
 
 
 if __name__ == "__main__":

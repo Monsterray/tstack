@@ -146,12 +146,12 @@ def github_api(world: World, argv: list[str], _input: str | None) -> Any:
 def github(cli: Cli, world: World) -> None:
     missing = world.data.get("missing")
     cli.on(("gh", "pr", "view"), lambda *_: reply(stderr=missing, code=1) if missing else reply('{"number": 7}'))
-    cli.on(("gh", "repo", "view"), reply(world.slug + "\n"))
+    cli.on(("gh", "repo", "view"), reply(json.dumps({"nameWithOwner": world.slug, "url": f"https://github.com/{world.slug}"})))
     cli.on(("gh", "api", "graphql"), lambda a, i: github_graphql(world, a, i))
     cli.on(("gh", "pr", "checks"), lambda a, i: github_checks(world, a, i))
     cli.on(("gh", "pr", "diff"), lambda *_: reply("".join(f"{f}\n" for f in world.data.get("pr_files", []))))
     cli.on(("gh", "api"), lambda a, i: github_api(world, a, i))
-    # The new pr-wait reads the repo from the push remote when --repo is absent.
+    # Without --repo, pr-wait looks at the push remote for the forge and asks `gh repo view` for the repo.
     cli.handlers.insert(0, (get_url, reply(f"https://github.com/{world.slug}.git\n")))
 
 

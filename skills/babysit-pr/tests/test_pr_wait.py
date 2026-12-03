@@ -124,16 +124,6 @@ class StateTests(unittest.TestCase):
             self.assertTrue(self.watcher(Path(root)).baseline)
 
 
-class PidTests(unittest.TestCase):
-    def test_this_process_is_alive(self) -> None:
-        self.assertTrue(pr_wait.pid_alive(os.getpid()))
-
-    def test_a_finished_process_is_dead(self) -> None:
-        child = subprocess.Popen([sys.executable, "-c", "pass"])
-        child.wait()
-        self.assertFalse(pr_wait.pid_alive(child.pid))
-
-
 HOLDER = """
 import importlib.util, sys
 from pathlib import Path
@@ -142,6 +132,19 @@ spec = importlib.util.spec_from_file_location("pr_wait", sys.argv[1])
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 held = mod.lock(Path(sys.argv[3]), "acme/widgets#7")
+print("locked", flush=True)
+sys.stdin.read()
+"""
+
+# Takes the lock like lock() does, but has not written its pid yet.
+SLOW_HOLDER = """
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("pr_wait", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+sys.path.insert(0, sys.argv[2])
+spec.loader.exec_module(mod)
+fd = os.open(sys.argv[3], os.O_RDWR | os.O_CREAT)
+assert mod.try_lock(fd)
 print("locked", flush=True)
 sys.stdin.read()
 """
@@ -187,18 +190,43 @@ class LockTests(unittest.TestCase):
             code, _ = self.call_lock(path)
             self.assertIsNone(code)
 
-    def test_stale_lock_is_taken_over(self) -> None:
+    def test_a_dead_pid_in_an_unlocked_file_does_not_block(self) -> None:
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
+            path = Path(root) / "x.lock"
+            path.write_text(str(dead.pid) + "0000", encoding="utf-8")  # longer than our pid
+            code, _ = self.call_lock(path)
+            self.assertIsNone(code)
+            handle = pr_wait.lock(path, "acme/widgets#7")
+            self.assertEqual(path.read_text(encoding="utf-8"), str(os.getpid()))
+            handle.close()
+
+    def test_a_holder_that_has_not_written_its_pid_is_not_taken_over(self) -> None:
+        # The race that deleting a "stale" lock file used to lose: the holder owns
+        # the lock, but the file still names a dead process.
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
             path = Path(root) / "x.lock"
             path.write_text(str(dead.pid), encoding="utf-8")
-            # the lock call fails once although the holder is gone, as on a file system that keeps the lock
-            with mock.patch.object(pr_wait, "try_lock", side_effect=[False, True]) as attempts:
-                handle = pr_wait.lock(path, "acme/widgets#7")
-            self.assertEqual(attempts.call_count, 2)
-            self.assertEqual(path.read_text(encoding="utf-8"), str(os.getpid()))
-            handle.close()
+            holder = subprocess.Popen(
+                [sys.executable, "-c", SLOW_HOLDER, str(SCRIPTS / "pr-wait.py"), str(HERE.parents[1] / "_lib"), str(path)],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            )
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "locked")
+                for _ in range(2):
+                    code, out = self.call_lock(path)
+                    self.assertEqual(code, 2)
+                    self.assertIn("already watches acme/widgets#7", out)
+                self.assertTrue(path.exists())
+            finally:
+                holder.stdin.close()
+                holder.wait(timeout=20)
+                holder.stdout.close()
+            code, _ = self.call_lock(path)
+            self.assertIsNone(code)
 
     def test_a_live_pid_is_not_stale(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
@@ -218,6 +246,32 @@ class LockTests(unittest.TestCase):
                 code, out = self.call_lock(path)
             self.assertEqual(code, 2)
             self.assertIn("pid unknown already watches", out)
+
+
+class PipeTests(unittest.TestCase):
+    """A real process, run the way a monitor runs it: stdout is a pipe, and the
+    environment has no UTF-8 setting. The in-process scenarios write to a StringIO
+    and cannot see an encoding error."""
+
+    def test_an_emoji_in_a_comment_reaches_the_pipe(self) -> None:
+        data = {
+            "args": ["7", "--repo", "acme/widgets", "--until", "any-change"],
+            "polls": [
+                {"checks": [{"name": "build", "bucket": "pending", "link": "https://ci.example.com/1"}]},
+                {"checks": [{"name": "build", "bucket": "pending", "link": "https://ci.example.com/1"}],
+                 "comments": [{"id": 5, "author": "bob", "body": "ship it \U0001F680 café — 日本語"}]},
+            ],
+        }
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
+            env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+            env.update(XDG_STATE_HOME=home, LOCALAPPDATA=home)
+            proc = subprocess.run(
+                [sys.executable, str(HERE / "pipe_driver.py"), json.dumps(data)],
+                capture_output=True, env=env, timeout=120,
+            )
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        self.assertIn("comment from bob: ship it \U0001F680 café — 日本語", proc.stdout.decode("utf-8"))
+        self.assertNotIn(b"UnicodeEncodeError", proc.stderr)
 
 
 class ShimTests(unittest.TestCase):

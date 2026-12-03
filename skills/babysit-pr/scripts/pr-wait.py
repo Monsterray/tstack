@@ -5,7 +5,10 @@ line per real event.
   pr-wait <pr> [--repo [HOST/]SLUG] [--forge github|gitlab] [--until green|ready|any-change] [--interval 20]
 
 <pr> is a PR or MR number or URL. Without --repo, the repo comes from the URL or
-from the push remote of the current checkout. Stdout carries only events, one
+from the current checkout: on GitHub what `gh repo view` resolves ($GH_REPO, or
+`gh repo set-default`, which in a fork is the parent repo), on GitLab the push
+remote. A bare --repo owner/name means github.com ($GH_HOST if set); write
+HOST/owner/name for another host. Stdout carries only events, one
 line each, so a monitor (Claude Code's Monitor tool) wakes the agent once per
 real event. Progress and errors that do not end the run go to stderr.
 
@@ -44,7 +47,8 @@ edits are never events, and top-level comments from CI and deploy bots
 
 State lives in $XDG_STATE_HOME/pr-wait, or ~/.local/state/pr-wait, and on
 Windows in %LOCALAPPDATA%\\pr-wait. A lock makes a second watcher for the same PR
-exit at once; the lock of a watcher that died is taken over. A state file lets a
+exit at once. The OS releases the lock when its holder dies, so a dead watcher
+never blocks the next one; no pid check or file deletion is involved. A state file lets a
 restarted watcher report what arrived while no watcher ran. The first run for a
 PR records what already exists and reports only what comes after.
 
@@ -164,29 +168,6 @@ def state_key(client: forge_lib.Forge, pr: int) -> str:
     return f"{slug}__{pr}"
 
 
-def pid_alive(pid: int) -> bool:
-    if sys.platform == "win32":
-        import ctypes
-
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.OpenProcess.restype = ctypes.c_void_p
-        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle:
-            return ctypes.get_last_error() == 5  # access denied: it exists
-        try:
-            code = ctypes.c_ulong()
-            return bool(kernel32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
-        finally:
-            kernel32.CloseHandle(ctypes.c_void_p(handle))
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
 def try_lock(fd: int) -> bool:
     """Take the exclusive lock on an open file without waiting. False if another process holds it."""
     if sys.platform == "win32":
@@ -210,34 +191,29 @@ def try_lock(fd: int) -> bool:
 
 
 def lock(path: Path, label: str) -> Any:
-    """Hold a per-PR lock for the life of the process. The OS drops it on exit.
-    The file holds the pid of the holder. If that process is gone, the lock is
-    stale: take it over."""
+    """Hold a per-PR lock for the life of the process. The OS drops the lock when
+    the holder exits or dies, so a held lock always means a live holder, and a
+    pid left in the file by a dead holder is stale: the next holder overwrites
+    it. The file is never deleted, because a watcher that deleted it could lock
+    a new file while another still holds the old one. The file holds the pid of
+    the holder, which can be missing for a moment after the lock is taken."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    for attempt in range(2):
-        handle = os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT), "r+")
-        if try_lock(handle.fileno()):
-            handle.seek(0)
-            handle.truncate()
-            handle.write(str(os.getpid()))
-            handle.flush()
-            return handle
+    handle = os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT), "r+")
+    if try_lock(handle.fileno()):
         handle.seek(0)
-        text = handle.read().strip()
-        handle.close()
-        if attempt == 0 and text.isdigit() and not pid_alive(int(text)):
-            try:
-                path.unlink()
-            except OSError:
-                pass
-            continue
-        pid = text or "unknown"
-        stop = f"taskkill /PID {pid}" if sys.platform == "win32" else f"kill {pid}"
-        fail(
-            f"pid {pid} already watches {label}, so this watcher exits to avoid "
-            f"duplicate events. If no events reach you from it, run `{stop}` and start again."
-        )
-    raise AssertionError("unreachable")
+        handle.truncate()
+        handle.write(str(os.getpid()))
+        handle.flush()
+        return handle
+    handle.seek(0)
+    text = handle.read().strip()
+    handle.close()
+    pid = text if text.isdigit() else "unknown"
+    stop = f"taskkill /PID {pid}" if sys.platform == "win32" else f"kill {pid}"
+    fail(
+        f"pid {pid} already watches {label}, so this watcher exits to avoid "
+        f"duplicate events. If no events reach you from it, run `{stop}` and start again."
+    )
 
 
 # --- watcher ----------------------------------------------------------------
@@ -526,6 +502,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # A monitor reads stdout through a pipe. Python on Windows would encode it
+    # with the console code page, and an emoji in a comment would crash the run.
+    forge_lib.use_utf8()
     try:
         main()
     except KeyboardInterrupt:

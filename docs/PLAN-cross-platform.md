@@ -39,6 +39,12 @@ instead of raw `gh` lines.
   host (github.com, or a self-hosted GitLab such as `gitlab.example.com`) and
   the slug. `glab` defaults to gitlab.com, so every glab call passes the
   detected host.
+- Which repo: with `--repo HOST/SLUG`, exactly that. A bare `--repo SLUG` means
+  `$GH_HOST` or github.com (the checkout's host only for a GitLab checkout or
+  `--forge gitlab`). With no `--repo`, GitHub asks `gh repo view`, as the old
+  pr-wait did: `$GH_REPO`, else the `gh repo set-default` remote, so a fork
+  checkout watches the parent's PR. GitLab uses the push remote, because `glab`
+  has no resolved default to ask. Every `gh` call gets the same host.
 - One data model for a change request (PR/MR): number, state, head SHA, base,
   mergeability (`clean | behind | conflict | blocked`), required checks
   (`pass | fail | pending`), unresolved threads, new comments since a cursor,
