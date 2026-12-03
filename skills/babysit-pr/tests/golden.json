@@ -217,6 +217,14 @@
       "code": 0
     }
   ],
+  "approval_is_an_event": [
+    {
+      "stdout": [
+        "#7 review from carol (approved):  https://github.com/acme/widgets/pull/7#prr-104"
+      ],
+      "code": 0
+    }
+  ],
   "review_bot_done_by_review_on_head": [
     {
       "stdout": [

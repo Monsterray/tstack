@@ -53,7 +53,8 @@ A change request is a dict with these keys:
                  detailed_merge_status is mapped into it.
   mergeability   clean | behind | conflict | blocked | unknown
   comments       top-level comments: id, url, body, author, bot, created
-  reviews        reviews, the same keys plus state and commit (GitHub only)
+  reviews        reviews, the same keys plus state and commit; on GitLab only
+                 the approvals (state approved, empty body, no created time)
   threads        id, path, line, resolved, comments
   unresolved     the URL of the first comment of each unresolved thread
   cursor         the newest created time seen, for `view --since`
@@ -912,7 +913,7 @@ class GitLab(Forge):
             "auto_merge": bool(mr.get("merge_when_pipeline_succeeds") or mr.get("auto_merge_enabled")),
             "draft": bool(mr.get("draft") or mr.get("work_in_progress")),
             "merge_state": merge_state, "mergeability": MERGEABILITY.get(merge_state, "unknown"),
-            "comments": comments, "reviews": [], "threads": threads,
+            "comments": comments, "reviews": self.approvals(number, mr["sha"], mr["web_url"]), "threads": threads,
             "unresolved": [t["comments"][0]["url"] for t in threads if not t["resolved"]],
             "partial": False,
         }
@@ -1010,6 +1011,25 @@ class GitLab(Forge):
                 "description": down["status"],
             })
         return rows
+
+    def approvals(self, number: int, head: str, url: str) -> list[Json]:
+        """Approvals as the review dicts GitHub gives (state approved)."""
+        try:
+            data = self.get(f"{self.mr(number)}/approvals")
+        except ForgeError as error:
+            if error.transient:
+                raise
+            return []  # approvals are not available on every plan
+        reviews = []
+        for entry in data.get("approved_by") or []:
+            user = entry.get("user") or {}
+            login = user.get("username") or "ghost"
+            reviews.append({
+                "id": f"approval-{user.get('id', login)}", "url": url, "body": "", "author": login,
+                "bot": bool(user.get("bot")) or bot_like(login), "created": None,
+                "state": "approved", "commit": head,
+            })
+        return reviews
 
     def files(self, number: int) -> list[str]:
         diffs = self.get(f"{self.mr(number)}/diffs", paginate=True)

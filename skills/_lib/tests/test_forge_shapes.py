@@ -41,6 +41,7 @@ def real_gitlab_cli(jobs: str | None = None, statuses: str | None = None) -> Cli
     cli.on(glab(f"{PROJECT}/merge_requests/1"), reply(fixture("gitlab/real_mr.json")))
     cli.on(glab(f"{PROJECT}/merge_requests/1/discussions?per_page=100"), reply(fixture("gitlab/real_discussions.json")))
     cli.on(glab(f"{PROJECT}/merge_requests/1/pipelines"), reply(fixture("gitlab/real_pipelines.json")))
+    cli.on(glab(f"{PROJECT}/merge_requests/1/approvals"), reply(fixture("gitlab/real_approvals.json")))
     cli.on(glab(f"{PROJECT}/repository/branches/main"), reply(fixture("gitlab/real_branch.json")))
     cli.on(
         glab(f"{PROJECT}/repository/compare?from={REAL_HEAD}&to={REAL_BASE}"), reply(fixture("gitlab/real_compare.json")),
@@ -257,6 +258,48 @@ class BridgeTests(Quiet):
         paths = [a[2] for a in (c for c in self.cli.calls) if a[:2] == ["glab", "api"]]
         self.assertEqual(sum("/bridges" in p for p in paths), 1)
         self.assertEqual(sum("/jobs" in p for p in paths), 2)
+
+
+class ApprovalTests(Quiet):
+    def view(self, approvals: str | None = None, **handler: object) -> tuple[dict, Cli]:
+        cli = real_gitlab_cli()
+        if approvals is not None or handler:
+            cli.handlers.insert(0, (glab(f"{PROJECT}/merge_requests/1/approvals"), handler.get("answer") or reply(approvals)))
+        with fakes.installed(cli):
+            return REAL.view(1), cli
+
+    def test_no_approvals_is_no_reviews(self) -> None:
+        cr, _ = self.view()
+        self.assertEqual(cr["reviews"], [])
+
+    def test_approvals_become_approved_reviews(self) -> None:
+        body = fixture_json("gitlab/real_approvals.json")
+        body["approved_by"] = [{"user": {"id": 25, "username": "alice", "name": "Alice Example", "bot": False}}]
+        cr, _ = self.view(json.dumps(body))
+        (review,) = cr["reviews"]
+        self.assertEqual((review["author"], review["state"], review["body"], review["bot"]), ("alice", "approved", "", False))
+        self.assertEqual(review["commit"], cr["head"])
+        self.assertEqual(review["url"], cr["url"])
+        self.assertEqual(set(review), {"id", "url", "body", "author", "bot", "created", "state", "commit"})
+
+    def test_an_approval_does_not_move_the_cursor_or_count_as_a_comment(self) -> None:
+        plain, _ = self.view()
+        body = {"approved_by": [{"user": {"id": 25, "username": "alice"}}]}
+        cr, _ = self.view(json.dumps(body))
+        self.assertEqual(cr["cursor"], plain["cursor"])
+        self.assertEqual(forge.new_comments(cr, None, skip=()), forge.new_comments(plain, None, skip=()))
+
+    def test_view_makes_one_approvals_call(self) -> None:
+        _, cli = self.view()
+        self.assertEqual(sum(c[2].endswith("/merge_requests/1/approvals") for c in cli.calls if c[:2] == ["glab", "api"]), 1)
+
+    def test_an_unavailable_endpoint_leaves_reviews_empty(self) -> None:
+        cr, _ = self.view(answer=reply(stderr="glab: 403 Forbidden (HTTP 403)", code=1))
+        self.assertEqual(cr["reviews"], [])
+
+    def test_a_transient_error_is_raised(self) -> None:
+        with self.assertRaises(forge.ForgeError):
+            self.view(answer=reply(stderr="glab: HTTP 503", code=1))
 
 
 class Http429Tests(unittest.TestCase):

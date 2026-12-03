@@ -58,6 +58,7 @@ def gitlab_cli() -> Cli:
     cli = Cli()
     cli.on(glab(MR + "/discussions?per_page=100"), reply(fixture("gitlab/discussions_page1.json") + "\n" + fixture("gitlab/discussions_page2.json")))
     cli.on(glab(MR + "/pipelines"), reply(fixture("gitlab/pipelines.json")))
+    cli.on(glab(MR + "/approvals"), reply('{"approved_by": []}'))
     cli.on(glab(MR + "/diffs?per_page=100"), reply(fixture("gitlab/diffs.json")))
     cli.on(glab(MR, "-X", "PUT"), reply("{}"))
     cli.on(glab(MR + "/notes", "-X", "POST"), reply(fixture("gitlab/note.json")))

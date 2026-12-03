@@ -3,7 +3,7 @@ of gh (GitHub) or glab (GitLab), so one scenario drives pr-wait on both forges.
 
 A world is a dict: repo, required (GitHub only), pr_files, compare, and `polls`.
 Each poll is what the forge reports at that poll: state, head, base, base_oid,
-author, viewer, merge_state, checks, comments, reviews (GitHub only) and threads.
+author, viewer, merge_state, checks, comments, reviews (on GitLab only the APPROVED ones show) and threads.
 After the last poll, the last one repeats. A poll with `error` makes the first
 read of that poll fail with that message.
 """
@@ -227,6 +227,9 @@ def gitlab_api(world: World, argv: list[str], _input: str | None) -> Any:
         return reply(json.dumps([{"id": 3000, "sha": poll["head"], "status": status, "web_url": world.url(7, "#pipeline")}]))
     if rest.startswith("/pipelines/3000/jobs"):
         return reply(json.dumps(gitlab_jobs(poll)))
+    if rest == "/merge_requests/7/approvals":
+        approved = [{"user": {"id": 500 + r["id"], "username": r["author"]}} for r in poll["reviews"] if r["state"] == "APPROVED"]
+        return reply(json.dumps({"approved": bool(approved), "approved_by": approved}))
     if rest.startswith("/pipelines/3000/bridges"):
         return reply("[]")
     if rest.startswith("/repository/commits/") and "/statuses" in rest:
