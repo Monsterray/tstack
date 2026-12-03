@@ -1,7 +1,10 @@
 # Plan: cross-platform tstack
 
 Fork of [t3dotgg/tstack](https://github.com/t3dotgg/tstack) at `11e37a7`
-(upstream remote: `upstream`). Status: plan only, nothing changed yet.
+(upstream remote: `upstream`). Status: M1 and M2 are done on `claude/forge-layer`, pending review.
+Deviations: `merge_state` stays in GitHub's words (`CLEAN`, `BEHIND`, `DIRTY`,
+`BLOCKED`) with a separate `mergeability`; GitLab has no required checks, so all
+jobs count; with no `--repo`, GitLab resolves the repo from the push remote.
 
 ## Phases
 
