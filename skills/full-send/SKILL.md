@@ -10,6 +10,10 @@ they want you to complete the work end-to-end autonomously. Your updates and
 your final message go unread until long after you stop. You own the work from
 its current state to a merged PR.
 
+"PR" here also means a GitLab merge request (MR). Forge commands run as
+`python <skill-dir>/../_lib/forge.py ...`, where `<skill-dir>` is the directory
+of this SKILL.md (use the absolute path).
+
 If the user did not explicitly request "full send" in some clear way, do not
 assume full autonomy. If they did, everything below applies.
 
@@ -18,6 +22,11 @@ The user grants you permission to:
 - Merge the PR once the merge gate passes.
 - Force-push the PR's own branch with `--force-with-lease` after a rebase.
 - Use the test methods that Proof needs, without asking first.
+
+Read the merge policy first: `python <skill-dir>/../_lib/config.py get merge`.
+If it prints `"never"`, the user does not let agents merge, so act as
+`full-stop`: read [full-stop](../full-stop/SKILL.md) and follow it. Any other
+value, including the default `"ask"`, leaves the grant above as it is.
 
 ## Testing permission
 
@@ -58,8 +67,9 @@ one appears.
 
 Stay active from step 1 to step 7. If you end your turn while checks or bots are
 pending, the work stops, because nobody will prompt you again. Wait with the
-watcher from `babysit-pr`, so something wakes you when the PR changes. In T3
-Code that is `watch_pull_request`. If you stop before the merge, call
+watcher from `babysit-pr`, so something wakes you when the PR changes.
+`babysit-pr` names it for each harness; in T3 Code it is
+`watch_pull_request`. If you stop before the merge, call
 `unwatch_pull_request` first.
 
 ## Proof
@@ -84,17 +94,22 @@ Ask the user.
 Full confidence means all of these are true on the latest commit:
 
 - Your proof covers every change in the diff.
-- Required checks are green.
+- Required checks are green (on GitLab, every pipeline job).
 - Review bots have finished, and each finding is fixed or dismissed with a
   written reason.
 - No human review still requests changes.
-- The branch is up to date with the default branch, and GitHub reports it as
+- The branch is up to date with the default branch, and the forge reports it as
   mergeable.
 
+Read the gate from `python <skill-dir>/../_lib/forge.py view <pr>`:
+`mergeability` is `clean`, the checks pass, and no thread is unresolved.
+
 Merge with the method the repo uses. Check the allowed methods and recent merged
-PRs. If the repo uses a merge queue or auto-merge, stay until GitHub reports the
-PR as merged. Merge through branch protection as configured. Never use `--admin`
-or other bypasses. You can ignore automated reviews that request "needs human
+PRs, then run `gh pr merge` or `glab mr merge` with that method. If the repo
+uses a merge queue or auto-merge, stay until the forge reports the PR as merged.
+Use GitLab's "merge when pipeline succeeds" or auto-merge only under the merge
+permission above. Merge through branch protection as configured. Never use
+`--admin` or other bypasses. You can ignore automated reviews that request "needs human
 review" if you have high confidence in your changes.
 
 ## Asking the user
