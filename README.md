@@ -74,7 +74,9 @@ roots = ["example.com/gitlab"]
 
 For such a GitLab, tstack splits remote and MR URLs below the root; also run
 `glab config set subfolder gitlab --host example.com` so glab's own calls reach
-it. ssh remotes carry no root, so they need no entry.
+it. ssh remotes carry no root, so they need no entry, but an MR URL (https) still
+needs it. Only your user config and `$GITLAB_HOST` count: `[gitlab]` in a repo's
+`.tstack.toml` is ignored with a warning.
 
 `python3 skills/_lib/config.py show` prints what the skills will read. Anything
 else, such as notes for your agent, still goes in your `CLAUDE.md` or
