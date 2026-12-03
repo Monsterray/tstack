@@ -1,0 +1,14 @@
+{
+  "commit": {"id": "5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8", "title": "Update cache docs"},
+  "commits": [
+    {"id": "5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8", "title": "Update cache docs"},
+    {"id": "4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7", "title": "Fix typo"},
+    {"id": "3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b", "title": "Bump version"}
+  ],
+  "diffs": [
+    {"old_path": "src/cache.py", "new_path": "src/cache.py", "new_file": false, "renamed_file": false, "deleted_file": false, "diff": "@@ -1 +1 @@\n-a\n+b\n"},
+    {"old_path": "docs/old.md", "new_path": "docs/usage.md", "new_file": false, "renamed_file": true, "deleted_file": false, "diff": ""}
+  ],
+  "compare_timeout": false,
+  "compare_same_ref": false
+}

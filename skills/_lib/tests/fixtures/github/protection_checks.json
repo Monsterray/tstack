@@ -1,0 +1,7 @@
+{
+  "url": "https://api.github.com/repos/acme/widgets/branches/main/protection/required_status_checks",
+  "strict": true,
+  "contexts": ["lint"],
+  "contexts_url": "https://api.github.com/repos/acme/widgets/branches/main/protection/required_status_checks/contexts",
+  "checks": [{"context": "lint", "app_id": 15368}, {"context": "docs", "app_id": null}]
+}

@@ -1,0 +1,13 @@
+{
+  "url": "https://api.github.com/repos/acme/widgets/pulls/42",
+  "html_url": "https://github.com/acme/widgets/pull/42",
+  "number": 42,
+  "state": "open",
+  "merged": false,
+  "title": "Add widget cache",
+  "user": {"login": "alice", "type": "User"},
+  "head": {"ref": "widget-cache", "sha": "9f3c2a71b0d84e5f6a7b8c9d0e1f2a3b4c5d6e7f"},
+  "base": {"ref": "main", "sha": "5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8"},
+  "mergeable": true,
+  "mergeable_state": "clean"
+}

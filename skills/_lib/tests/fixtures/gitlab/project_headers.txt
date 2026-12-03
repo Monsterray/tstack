@@ -1,0 +1,8 @@
+HTTP/2.0 200 OK
+Content-Type: application/json
+Ratelimit-Limit: 2000
+Ratelimit-Observed: 1990
+Ratelimit-Remaining: 10
+Ratelimit-Reset: 1767225900
+
+{"id": 77, "path_with_namespace": "acme/widgets"}

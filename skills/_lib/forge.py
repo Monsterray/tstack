@@ -1,0 +1,885 @@
+#!/usr/bin/env python3
+"""forge: one interface to GitHub pull requests and GitLab merge requests.
+
+  forge.py view <cr> [--since TIMESTAMP]
+  forge.py checks <cr>
+  forge.py create --title TEXT --body-file FILE|- [--base BRANCH] [--head BRANCH] [--draft]
+  forge.py comment <cr> --body-file FILE|- [--thread ID]
+  forge.py resolve <cr> <thread>
+  forge.py compare <cr> [--old SHA --new SHA]
+  forge.py rate
+
+Every command takes [--repo [HOST/]SLUG] [--forge github|gitlab] [--path DIR].
+<cr> is a change request number or URL. Without --repo, the forge, host and slug
+come from the push remote of the checkout in --path (default: the current
+directory). Output is JSON on stdout. Errors go to stderr and exit 1; bad
+arguments exit 2.
+
+This module is the only place in tstack that runs `gh` or `glab`. Scripts import
+it; skills run it. `glab` defaults to gitlab.com, so every glab call passes the
+detected host, which makes self-hosted GitLab work.
+
+A change request is a dict with these keys:
+  number, url, title, author, viewer (the logged-in user)
+  state          open | merged | closed
+  head, base     head commit SHA, base branch name
+  base_sha       tip of the base branch now
+  merge_state    GitHub's mergeStateStatus vocabulary (CLEAN, BEHIND, DIRTY,
+                 BLOCKED, UNSTABLE, HAS_HOOKS, DRAFT, UNKNOWN). GitLab's
+                 detailed_merge_status is mapped into it.
+  mergeability   clean | behind | conflict | blocked | unknown
+  comments       top-level comments: id, url, body, author, bot, created
+  reviews        reviews, the same keys plus state and commit (GitHub only)
+  threads        id, path, line, resolved, comments
+  unresolved     the URL of the first comment of each unresolved thread
+  cursor         the newest created time seen, for `view --since`
+
+Checks are dicts of name, bucket (pass, fail, cancel, pending, skipping), link
+and description. On GitHub they are the check runs and statuses of the head. On
+GitLab they are the jobs of the head pipeline.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import time
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Sequence
+from urllib.parse import quote, urlsplit
+
+Json = dict[str, Any]
+
+TRANSIENT = re.compile(
+    r"HTTP (5\d\d|429)|rate limit|timed? ?out|connection (reset|refused)|EOF|"
+    r"temporar|could not resolve host|TLS handshake|Something went wrong|"
+    r"Bad Gateway|Service Unavailable|Gateway Time-?out|Too Many Requests",
+    re.IGNORECASE,
+)
+RATE_LIMITED = re.compile(r"rate limit|RATE_LIMITED|Too Many Requests|HTTP 429", re.IGNORECASE)
+# Review bots and similar accounts that GitLab does not flag as bots.
+BOT_LOGIN = re.compile(r"(\[bot\]|[-_]bot$|_bot_|^project_\d+_bot)", re.IGNORECASE)
+# gh pr checks buckets, worst first. Duplicate names collapse to the worst bucket.
+RANK = {"fail": 4, "cancel": 3, "pending": 2, "pass": 1, "skipping": 0}
+
+QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      url title state headRefOid baseRefName mergeStateStatus
+      author { login }
+      baseRef { target { oid } }
+      comments(last: 100) { nodes { id url body createdAt author { login __typename } } }
+      reviews(last: 100) {
+        nodes { id url state body createdAt commit { oid } author { login __typename } }
+      }
+      reviewThreads(last: 100) {
+        nodes {
+          id isResolved path line
+          comments(first: 100) { nodes { id url body createdAt author { login __typename } } }
+        }
+      }
+    }
+  }
+}
+"""
+
+REPLY_MUTATION = """
+mutation($thread: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $thread, body: $body}) {
+    comment { url }
+  }
+}
+"""
+
+RESOLVE_MUTATION = """
+mutation($thread: ID!) {
+  resolveReviewThread(input: {threadId: $thread}) { thread { isResolved } }
+}
+"""
+
+MERGEABILITY = {
+    "CLEAN": "clean", "HAS_HOOKS": "clean", "UNSTABLE": "clean",
+    "BEHIND": "behind", "DIRTY": "conflict",
+    "BLOCKED": "blocked", "DRAFT": "blocked",
+}
+GITLAB_MERGE_STATE = {
+    "mergeable": "CLEAN", "need_rebase": "BEHIND", "conflict": "DIRTY",
+    "checking": "UNKNOWN", "unchecked": "UNKNOWN", "preparing": "UNKNOWN",
+    "approvals_syncing": "UNKNOWN", "not_open": "UNKNOWN",
+    "draft_status": "DRAFT",
+}
+GITLAB_JOB_BUCKET = {
+    "success": "pass", "failed": "fail", "canceled": "cancel", "canceling": "cancel",
+    "skipped": "skipping", "manual": "skipping",
+}
+CHECK_RUN_BUCKET = {
+    "success": "pass", "neutral": "pass", "skipped": "skipping", "cancelled": "cancel",
+}
+
+
+class ForgeError(Exception):
+    def __init__(self, message: str, transient: bool = False) -> None:
+        super().__init__(message)
+        self.transient = transient
+
+
+class UsageError(ForgeError):
+    """The caller gave something that is not a change request or repo."""
+
+
+def log(message: str) -> None:
+    print(f"forge: {message}", file=sys.stderr, flush=True)
+
+
+def describe(args: list[str]) -> str:
+    """The command and its first words, without `--hostname HOST`."""
+    words = [a for i, a in enumerate(args) if a != "--hostname" and args[i - 1] != "--hostname"]
+    return " ".join(words[:3])
+
+
+def run(args: list[str], allow: tuple[int, ...] = (0,), input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+    """Run gh or glab. Retries transient failures (HTTP 5xx or 429, network) with backoff."""
+    delay = 2
+    for attempt in range(5):
+        try:
+            proc = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", input=input_text)
+        except FileNotFoundError:
+            raise ForgeError(f"{args[0]} is not installed or not on PATH")
+        transient = proc.returncode != 0 and bool(TRANSIENT.search(proc.stderr))
+        if not transient and proc.returncode in allow:
+            return proc
+        lines = proc.stderr.strip().splitlines()
+        message = lines[-1] if lines else f"{args[0]} exited {proc.returncode}"
+        if not transient or attempt == 4:
+            raise ForgeError(message, transient)
+        log(f"{describe(args)}: {message}; retry in {delay}s")
+        time.sleep(delay)
+        delay *= 2
+    raise AssertionError("unreachable")
+
+
+def json_stream(text: str) -> list[Any]:
+    """Every JSON value in text. `gh api --paginate` and `glab api --paginate`
+    print one value per page, back to back."""
+    decoder, index, values = json.JSONDecoder(), 0, []
+    text = text.strip()
+    while index < len(text):
+        value, index = decoder.raw_decode(text, index)
+        values.append(value)
+        while index < len(text) and text[index].isspace():
+            index += 1
+    return values
+
+
+def json_values(text: str) -> Any:
+    """One JSON value, or the pages of a paginated list joined into one list."""
+    values = json_stream(text)
+    if values and all(isinstance(v, list) for v in values):
+        return [item for v in values for item in v]
+    return values[0] if values else None
+
+
+def when(text: str | None) -> datetime:
+    """Parse a GitHub or GitLab timestamp. Missing or bad values sort first."""
+    try:
+        return datetime.fromisoformat((text or "").replace("Z", "+00:00"))
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+
+
+def bot_like(login: str) -> bool:
+    return bool(BOT_LOGIN.search(login))
+
+
+def rollup(checks: dict[str, Json], required: set[str] | frozenset[str] = frozenset()) -> str:
+    """pass, fail, pending or none. Required checks decide when the base branch
+    has any, and a required check that has not started counts as pending. With
+    none required, every check counts."""
+    gate = set(required) or set(checks)
+    if not gate:
+        return "none"
+    buckets = [checks[name]["bucket"] if name in checks else "pending" for name in gate]
+    if any(b in ("fail", "cancel") for b in buckets):
+        return "fail"
+    return "pending" if any(b == "pending" for b in buckets) else "pass"
+
+
+def new_comments(cr: Json, since: str | None, skip: Sequence[str] = ()) -> list[Json]:
+    """Comments, review bodies and thread comments created after `since`, oldest
+    first. Authors in `skip` are left out (default: the author and the viewer)."""
+    mine = set(skip) or {cr["author"], cr["viewer"]}
+    items = list(cr["comments"]) + [r for r in cr["reviews"] if r["body"].strip()]
+    items += [c for t in cr["threads"] for c in t["comments"]]
+    cutoff = when(since)
+    fresh = [c for c in items if c["author"] not in mine and (not since or when(c["created"]) > cutoff)]
+    return sorted(fresh, key=lambda c: when(c["created"]))
+
+
+def newest(cr: Json, since: str | None) -> str | None:
+    stamps = [c["created"] for c in cr["comments"] + cr["reviews"] if c["created"]]
+    stamps += [c["created"] for t in cr["threads"] for c in t["comments"] if c["created"]]
+    return max(stamps, key=when, default=since)
+
+
+# --- repo detection ---------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Repo:
+    forge: str  # github | gitlab
+    host: str
+    slug: str
+
+
+def git(path: str | Path, *args: str) -> str:
+    proc = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def push_url(path: str | Path) -> str:
+    """The push URL of the remote that this checkout's branch pushes to."""
+    branch = git(path, "symbolic-ref", "--short", "-q", "HEAD")
+    candidates = [
+        git(path, "config", f"branch.{branch}.pushRemote") if branch else "",
+        git(path, "config", "remote.pushDefault"),
+        git(path, "config", f"branch.{branch}.remote") if branch else "",
+    ]
+    name = next((c for c in candidates if c and c != "."), "origin")
+    url = git(path, "remote", "get-url", "--push", name)
+    if not url:
+        raise UsageError(f"no push remote '{name}' in {path}")
+    return url
+
+
+def split_remote(url: str) -> tuple[str, str]:
+    """Host (with port for http and https) and slug from a git remote URL."""
+    url = url.strip()
+    scp = re.fullmatch(r"(?:[^@/\s]+@)?([^:/\s]+):(?!//)(.+)", url)
+    if scp and "://" not in url:
+        host, path = scp.groups()
+    else:
+        parts = urlsplit(url)
+        if not parts.hostname:
+            raise UsageError(f"cannot read a host from remote '{url}'")
+        host = parts.hostname
+        if parts.scheme in ("http", "https") and parts.port:
+            host = f"{host}:{parts.port}"
+        path = parts.path
+    slug = re.sub(r"(\.git)?/*$", "", path.strip("/"))
+    if "/" not in slug:
+        raise UsageError(f"cannot read owner/name from remote '{url}'")
+    return host.lower(), slug
+
+
+def forge_of(host: str, forced: str | None = None) -> str:
+    """github or gitlab. Known names decide at once. For any other host, ask
+    which CLI is logged in there."""
+    if forced:
+        return forced
+    name = host.split(":")[0]
+    if name == "github.com" or name.startswith("github.") or name.endswith(".ghe.com"):
+        return "github"
+    if "gitlab" in name:
+        return "gitlab"
+    for tool, kind in (("gh", "github"), ("glab", "gitlab")):
+        try:
+            proc = subprocess.run([tool, "auth", "status", "--hostname", host], capture_output=True, text=True)
+        except FileNotFoundError:
+            continue
+        if proc.returncode == 0:
+            return kind
+    raise UsageError(f"cannot tell whether {host} is GitHub or GitLab. Pass --forge github|gitlab.")
+
+
+def detect(path: str | Path = ".", forced: str | None = None) -> Repo:
+    """The forge, host and slug of the push remote of the checkout in `path`."""
+    host, slug = split_remote(push_url(path))
+    return Repo(forge_of(host, forced), host, slug)
+
+
+def check_slug(repo: Repo) -> None:
+    pattern = r"[\w.-]+/[\w.-]+" if repo.forge == "github" else r"[\w.-]+(?:/[\w.-]+)+"
+    if not re.fullmatch(pattern, repo.slug):
+        raise UsageError(f"'{repo.slug}' is not owner/name")
+
+
+def parse_url(raw: str) -> tuple[Repo, int] | None:
+    """Repo and number from a PR or MR URL, or None if raw is not one."""
+    raw = raw.strip()
+    pull = re.fullmatch(r"https?://([^/\s]+)/([^/\s]+/[^/\s]+)/pull/(\d+)(?:[/?#]\S*)?", raw)
+    if pull:
+        return Repo("github", pull.group(1).lower(), pull.group(2)), int(pull.group(3))
+    merge = re.fullmatch(r"https?://([^/\s]+)/([^\s?#]+?)/(?:-/)?merge_requests/(\d+)(?:[/?#]\S*)?", raw)
+    if merge:
+        return Repo("gitlab", merge.group(1).lower(), merge.group(2)), int(merge.group(3))
+    return None
+
+
+def repo_of(repo: str | None, forced: str | None = None, path: str | Path = ".") -> Repo:
+    """The repo for `repo` (SLUG or HOST/SLUG), or for the push remote of `path`
+    when `repo` is not given. A SLUG without a checkout to take the host from
+    means github.com."""
+    try:
+        here = detect(path, forced)
+    except ForgeError as error:
+        if not repo:
+            raise UsageError(f"no --repo given and the current directory has no GitHub or GitLab repo ({error})")
+        here = Repo(forced or "github", "github.com", "")
+    if not repo:
+        return here
+    parts = repo.split("/")
+    host = here.host
+    if len(parts) > 2 and "." in parts[0]:  # HOST/SLUG, as gh and glab write it
+        host, repo = parts[0].lower(), "/".join(parts[1:])
+    return Repo(forced or forge_of(host), host, repo)
+
+
+def locate(raw: str, repo: str | None = None, forced: str | None = None, path: str | Path = ".") -> tuple[Forge, int]:
+    """The forge client and change request number for a number or URL. `repo` is
+    SLUG or HOST/SLUG. Without it the repo comes from the URL, or from the push
+    remote of `path`."""
+    url = parse_url(raw)
+    number = re.fullmatch(r"[#!]?(\d+)", raw.strip())
+    if url:
+        found, num = url
+        if repo:
+            found = Repo(found.forge, found.host, repo)
+    elif number:
+        num, found = int(number.group(1)), None
+    else:
+        raise UsageError(f"'{raw}' is not a PR number or PR URL")
+    if num <= 0:
+        raise UsageError(f"'{raw}' is not a valid PR number")
+    if found is None:
+        found = repo_of(repo, forced, path)
+    check_slug(found)
+    return connect(found), num
+
+
+# --- GitHub -----------------------------------------------------------------
+
+
+def person(node: Json) -> tuple[str, bool]:
+    author = node.get("author") or {}
+    return author.get("login") or "ghost", author.get("__typename") == "Bot"
+
+
+def github_comment(node: Json) -> Json:
+    login, bot = person(node)
+    return {
+        "id": node["id"], "url": node["url"], "body": node.get("body") or "",
+        "author": login, "bot": bot, "created": node.get("createdAt"),
+    }
+
+
+class Forge:
+    """The operations that pr-wait and the skills need. GitHub and GitLab fill them in."""
+
+    label = ""
+    word = "change request"
+
+    def __init__(self, repo: Repo) -> None:
+        self.repo, self.host, self.slug = repo, repo.host, repo.slug
+
+    def exists(self, number: int) -> None:
+        """Raise ForgeError if the change request cannot be read."""
+        raise NotImplementedError
+
+    def view(self, number: int, fallback: bool = True) -> Json:
+        raise NotImplementedError
+
+    def checks(self, number: int, head: str | None = None, fallback: bool = False) -> dict[str, Json]:
+        raise NotImplementedError
+
+    def required_checks(self, base: str) -> set[str]:
+        return set()
+
+    def files(self, number: int) -> list[str]:
+        raise NotImplementedError
+
+    def compare(self, old: str, new: str) -> list[str]:
+        """Files that commits in old...new touch."""
+        raise NotImplementedError
+
+    def behind_by(self, base_sha: str, head: str) -> int | None:
+        """How many commits head is behind base_sha, or None if unknown."""
+        raise NotImplementedError
+
+    def create(self, title: str, body: str, base: str | None, head: str | None, draft: bool) -> str:
+        raise NotImplementedError
+
+    def comment(self, number: int, body: str, thread: str | None = None) -> str:
+        raise NotImplementedError
+
+    def resolve(self, number: int, thread: str) -> None:
+        raise NotImplementedError
+
+    def rate(self) -> Json:
+        raise NotImplementedError
+
+    def touched(self, number: int) -> Json:
+        """Files that base commits touched since the head, and that this change request touches too."""
+        cr = self.view(number)
+        moved = self.compare(cr["head"], cr["base_sha"]) if cr.get("base_sha") else []
+        return {"files": sorted(set(self.files(number)).intersection(moved)), "base_sha": cr.get("base_sha")}
+
+
+class GitHub(Forge):
+    label = "GitHub"
+    word = "PR"
+
+    @property
+    def target(self) -> str:
+        return self.slug if self.host == "github.com" else f"{self.host}/{self.slug}"
+
+    def api(self, args: list[str], allow: tuple[int, ...] = (0,), input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+        return run(["gh", "api", "--hostname", self.host, *args], allow, input_text)
+
+    def graphql(self, query: str, **fields: Any) -> Json:
+        args = ["graphql", "-f", f"query={query}"]
+        for key, value in fields.items():
+            args += ["-F" if isinstance(value, int) else "-f", f"{key}={value}"]
+        return json.loads(self.api(args).stdout)["data"]
+
+    def exists(self, number: int) -> None:
+        run(["gh", "pr", "view", str(number), "-R", self.target, "--json", "number"])
+
+    def view(self, number: int, fallback: bool = True) -> Json:
+        owner, name = self.slug.split("/")
+        try:
+            data = self.graphql(QUERY, owner=owner, name=name, number=number)
+        except ForgeError as error:
+            if fallback and RATE_LIMITED.search(str(error)):
+                log(f"GraphQL limit reached; reading #{number} through REST (no comments or threads)")
+                return self.view_rest(number)
+            raise
+        pr = data["repository"]["pullRequest"]
+        threads = []
+        for node in pr["reviewThreads"]["nodes"]:
+            comments = [github_comment(c) for c in node["comments"]["nodes"]]
+            threads.append({
+                "id": node.get("id"), "path": node["path"], "line": node["line"],
+                "resolved": node["isResolved"], "comments": comments,
+            })
+        reviews = []
+        for node in pr["reviews"]["nodes"]:
+            review = github_comment(node)
+            review.update(state=node["state"].lower(), commit=(node.get("commit") or {}).get("oid"))
+            reviews.append(review)
+        merge_state = pr["mergeStateStatus"]
+        cr = {
+            "number": number, "url": pr["url"], "title": pr.get("title"),
+            "author": (pr.get("author") or {}).get("login") or "ghost", "viewer": data["viewer"]["login"],
+            "state": pr["state"].lower(), "head": pr["headRefOid"], "base": pr["baseRefName"],
+            "base_sha": ((pr.get("baseRef") or {}).get("target") or {}).get("oid"),
+            "merge_state": merge_state, "mergeability": MERGEABILITY.get(merge_state, "unknown"),
+            "comments": [github_comment(c) for c in pr["comments"]["nodes"]],
+            "reviews": reviews, "threads": threads,
+            "unresolved": [t["comments"][0]["url"] for t in threads if not t["resolved"] and t["comments"]],
+        }
+        cr["cursor"] = newest(cr, None)
+        return cr
+
+    def view_rest(self, number: int) -> Json:
+        """The REST view of a PR, for when the GraphQL limit is used up. It has no
+        comments or threads."""
+        pr = json.loads(self.api([f"repos/{self.slug}/pulls/{number}"]).stdout)
+        viewer = json.loads(self.api(["user"]).stdout)["login"]
+        state = "merged" if pr.get("merged") else pr["state"]
+        merge_state = (pr.get("mergeable_state") or "unknown").upper()
+        return {
+            "number": number, "url": pr["html_url"], "title": pr.get("title"),
+            "author": pr["user"]["login"], "viewer": viewer, "state": state,
+            "head": pr["head"]["sha"], "base": pr["base"]["ref"], "base_sha": None,
+            "merge_state": merge_state, "mergeability": MERGEABILITY.get(merge_state, "unknown"),
+            "comments": [], "reviews": [], "threads": [], "unresolved": [], "cursor": None, "partial": True,
+        }
+
+    def checks(self, number: int, head: str | None = None, fallback: bool = False) -> dict[str, Json]:
+        # gh pr checks exits 8 while checks are pending and 1 when one failed.
+        # Those are states, not errors: read the JSON and ignore the exit code.
+        try:
+            proc = run(
+                ["gh", "pr", "checks", str(number), "-R", self.target, "--json", "name,bucket,link,description"],
+                allow=(0, 1, 8),
+            )
+        except ForgeError as error:
+            if fallback and head and RATE_LIMITED.search(str(error)):
+                return self.check_runs(head)
+            raise
+        if not proc.stdout.strip():
+            if "no checks reported" in proc.stderr:
+                return {}
+            raise ForgeError(proc.stderr.strip() or f"gh pr checks exited {proc.returncode}", False)
+        return collapse(json.loads(proc.stdout))
+
+    def check_runs(self, head: str) -> dict[str, Json]:
+        """Check runs of a commit through REST, for when the GraphQL limit is used up."""
+        pages = json_stream(self.api([f"repos/{self.slug}/commits/{head}/check-runs", "--paginate"]).stdout)
+        data = [run_ for page in pages for run_ in page["check_runs"]]
+        rows = []
+        for run_ in data:
+            if run_["status"] != "completed":
+                bucket = "pending"
+            else:
+                conclusion = run_.get("conclusion") or ""
+                bucket = CHECK_RUN_BUCKET.get(conclusion, "fail")
+            rows.append({
+                "name": run_["name"], "bucket": bucket, "link": run_.get("html_url") or "",
+                "description": (run_.get("output") or {}).get("title") or "",
+            })
+        return collapse(rows)
+
+    def required_checks(self, base: str) -> set[str]:
+        """Required check names for the base branch, from rulesets and classic branch
+        protection. Knowing them up front means a required check that has not started
+        yet counts as pending, instead of green by omission."""
+        names: set[str] = set()
+        for path, read in (
+            (f"repos/{self.slug}/rules/branches/{base}", rule_contexts),
+            (f"repos/{self.slug}/branches/{base}/protection/required_status_checks", protection_contexts),
+        ):
+            try:
+                names.update(read(json.loads(self.api([path]).stdout)))
+            except ForgeError as error:
+                if "HTTP 404" not in str(error):  # 404 means no protection, which is normal
+                    log(f"could not read required checks from {path}: {error}")
+        return names
+
+    def files(self, number: int) -> list[str]:
+        proc = run(["gh", "pr", "diff", str(number), "-R", self.target, "--name-only"])
+        return [line for line in proc.stdout.splitlines() if line]
+
+    def compare(self, old: str, new: str) -> list[str]:
+        data = json.loads(self.api([f"repos/{self.slug}/compare/{old}...{new}"]).stdout)
+        return [f["filename"] for f in data.get("files", [])]
+
+    def behind_by(self, base_sha: str, head: str) -> int | None:
+        data = json.loads(self.api([f"repos/{self.slug}/compare/{base_sha}...{head}"]).stdout)
+        return data.get("behind_by")
+
+    def create(self, title: str, body: str, base: str | None, head: str | None, draft: bool) -> str:
+        args = ["gh", "pr", "create", "-R", self.target, "--title", title, "--body-file", "-"]
+        args += ["--base", base] if base else []
+        args += ["--head", head] if head else []
+        args += ["--draft"] if draft else []
+        return run(args, input_text=body).stdout.strip().splitlines()[-1]
+
+    def comment(self, number: int, body: str, thread: str | None = None) -> str:
+        if thread:
+            data = self.graphql(REPLY_MUTATION, thread=thread, body=body)
+            return data["addPullRequestReviewThreadReply"]["comment"]["url"]
+        proc = run(["gh", "pr", "comment", str(number), "-R", self.target, "--body-file", "-"], input_text=body)
+        return proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else ""
+
+    def resolve(self, number: int, thread: str) -> None:
+        self.graphql(RESOLVE_MUTATION, thread=thread)
+
+    def rate(self) -> Json:
+        resources = json.loads(self.api(["rate_limit"]).stdout)["resources"]
+        return {"forge": "github", "host": self.host, "graphql": resources["graphql"], "rest": resources["core"]}
+
+
+def collapse(rows: list[Json]) -> dict[str, Json]:
+    """Checks by name. Duplicate names (push and pull_request runs of one job)
+    collapse to the worst bucket."""
+    checks: dict[str, Json] = {}
+    for row in rows:
+        current = checks.get(row["name"])
+        if current is None or RANK.get(row["bucket"], 2) > RANK.get(current["bucket"], 2):
+            checks[row["name"]] = row
+    return checks
+
+
+def rule_contexts(rules: Any) -> list[str]:
+    return [
+        check["context"]
+        for rule in rules or []
+        if rule.get("type") == "required_status_checks"
+        for check in (rule.get("parameters") or {}).get("required_status_checks", [])
+    ]
+
+
+def protection_contexts(data: Json) -> list[str]:
+    return list(data.get("contexts") or []) + [c["context"] for c in data.get("checks") or []]
+
+
+# --- GitLab -----------------------------------------------------------------
+
+
+class GitLab(Forge):
+    label = "GitLab"
+    word = "MR"
+
+    def __init__(self, repo: Repo) -> None:
+        super().__init__(repo)
+        self.viewer: str | None = None
+
+    @property
+    def project(self) -> str:
+        return f"projects/{quote(self.slug, safe='')}"
+
+    def api(
+        self, path: str, method: str = "GET", body: Json | None = None, paginate: bool = False,
+        allow: tuple[int, ...] = (0,), include: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        args = ["glab", "api", "--hostname", self.host, path]
+        args += ["-X", method] if method != "GET" else []
+        args += ["--paginate"] if paginate else []
+        args += ["--include"] if include else []
+        if body is not None:
+            args += ["--input", "-", "-H", "Content-Type: application/json"]
+        return run(args, allow, json.dumps(body) if body is not None else None)
+
+    def get(self, path: str, paginate: bool = False) -> Any:
+        if paginate:
+            path += ("&" if "?" in path else "?") + "per_page=100"
+        return json_values(self.api(path, paginate=paginate).stdout)
+
+    def whoami(self) -> str:
+        if self.viewer is None:
+            self.viewer = self.get("user")["username"]
+        return self.viewer
+
+    def mr(self, number: int) -> str:
+        return f"{self.project}/merge_requests/{number}"
+
+    def exists(self, number: int) -> None:
+        self.get(self.mr(number))
+
+    def view(self, number: int, fallback: bool = True) -> Json:
+        mr = self.get(self.mr(number))
+        discussions = self.get(f"{self.mr(number)}/discussions", paginate=True)
+        base = self.get(f"{self.project}/repository/branches/{quote(mr['target_branch'], safe='')}")
+        comments: list[Json] = []
+        threads: list[Json] = []
+        for discussion in discussions:
+            notes = [n for n in discussion["notes"] if not n.get("system")]
+            if not notes:
+                continue
+            converted = [gitlab_comment(n, mr["web_url"]) for n in notes]
+            if discussion.get("individual_note"):
+                comments.append(converted[0])
+                continue
+            position = notes[0].get("position") or {}
+            resolvable = [n for n in notes if n.get("resolvable")]
+            threads.append({
+                "id": discussion["id"], "path": position.get("new_path") or position.get("old_path"),
+                "line": position.get("new_line") or position.get("old_line"),
+                "resolved": all(n.get("resolved") for n in resolvable), "comments": converted,
+            })
+        merge_state = GITLAB_MERGE_STATE.get(mr.get("detailed_merge_status") or "", "BLOCKED")
+        if mr.get("has_conflicts"):
+            merge_state = "DIRTY"
+        cr = {
+            "number": number, "url": mr["web_url"], "title": mr.get("title"),
+            "author": mr["author"]["username"], "viewer": self.whoami(),
+            "state": {"opened": "open", "locked": "open"}.get(mr["state"], mr["state"]),
+            "head": mr["sha"], "base": mr["target_branch"], "base_sha": base["commit"]["id"],
+            "merge_state": merge_state, "mergeability": MERGEABILITY.get(merge_state, "unknown"),
+            "comments": comments, "reviews": [], "threads": threads,
+            "unresolved": [t["comments"][0]["url"] for t in threads if not t["resolved"]],
+        }
+        cr["cursor"] = newest(cr, None)
+        return cr
+
+    def checks(self, number: int, head: str | None = None, fallback: bool = False) -> dict[str, Json]:
+        """The jobs of the newest pipeline on the head commit. No pipeline yet means no checks."""
+        head = head or self.get(self.mr(number))["sha"]
+        pipelines = self.get(f"{self.mr(number)}/pipelines")
+        pipeline = next((p for p in pipelines if p.get("sha") == head), None)
+        if pipeline is None:
+            return {}
+        rows = []
+        for job in self.get(f"{self.project}/pipelines/{pipeline['id']}/jobs", paginate=True):
+            bucket = job_bucket(job["status"])
+            if bucket == "fail" and job.get("allow_failure"):
+                bucket = "pass"
+            rows.append({"name": job["name"], "bucket": bucket, "link": job.get("web_url") or "", "description": job["status"]})
+        # A pipeline can fail without a failed job, for example a failed child pipeline.
+        if pipeline["status"] in ("failed", "canceled") and not any(r["bucket"] in ("fail", "cancel") for r in rows):
+            rows.append({
+                "name": "pipeline", "bucket": job_bucket(pipeline["status"]),
+                "link": pipeline.get("web_url") or "", "description": pipeline["status"],
+            })
+        if not rows and pipeline["status"] != "skipped":
+            rows.append({
+                "name": "pipeline", "bucket": job_bucket(pipeline["status"]),
+                "link": pipeline.get("web_url") or "", "description": pipeline["status"],
+            })
+        return collapse(rows)
+
+    def files(self, number: int) -> list[str]:
+        diffs = self.get(f"{self.mr(number)}/diffs", paginate=True)
+        return sorted({d["new_path"] for d in diffs} | {d["old_path"] for d in diffs})
+
+    def compare(self, old: str, new: str) -> list[str]:
+        data = self.get(f"{self.project}/repository/compare?from={old}&to={new}")
+        diffs = data.get("diffs") or []
+        return sorted({d["new_path"] for d in diffs} | {d["old_path"] for d in diffs})
+
+    def behind_by(self, base_sha: str, head: str) -> int | None:
+        data = self.get(f"{self.project}/repository/compare?from={head}&to={base_sha}")
+        return len(data.get("commits") or [])
+
+    def create(self, title: str, body: str, base: str | None, head: str | None, draft: bool) -> str:
+        head = head or git(".", "symbolic-ref", "--short", "-q", "HEAD")
+        if not head:
+            raise UsageError("no --head given and the checkout is on no branch")
+        fields = {
+            "source_branch": head, "title": f"Draft: {title}" if draft else title, "description": body,
+        }
+        if base:
+            fields["target_branch"] = base
+        else:
+            fields["target_branch"] = self.get(self.project)["default_branch"]
+        proc = self.api(f"{self.project}/merge_requests", method="POST", body=fields)
+        return json.loads(proc.stdout)["web_url"]
+
+    def comment(self, number: int, body: str, thread: str | None = None) -> str:
+        path = f"{self.mr(number)}/discussions/{thread}/notes" if thread else f"{self.mr(number)}/notes"
+        note = json.loads(self.api(path, method="POST", body={"body": body}).stdout)
+        url = self.get(self.mr(number))["web_url"]
+        return f"{url}#note_{note['id']}"
+
+    def resolve(self, number: int, thread: str) -> None:
+        self.api(f"{self.mr(number)}/discussions/{thread}", method="PUT", body={"resolved": True})
+
+    def rate(self) -> Json:
+        """GitLab has no rate-limit endpoint. Its API answers with RateLimit-* headers."""
+        text = self.api(self.project, include=True).stdout
+        headers = {
+            key.strip().lower(): value.strip()
+            for key, _, value in (line.partition(":") for line in text.split("\n\n", 1)[0].splitlines())
+        }
+        if "ratelimit-remaining" not in headers:
+            return {"forge": "gitlab", "host": self.host, "limited": False}
+        return {
+            "forge": "gitlab", "host": self.host, "limited": True,
+            "limit": int(headers.get("ratelimit-limit", 0)), "remaining": int(headers["ratelimit-remaining"]),
+            "reset": int(headers.get("ratelimit-reset", 0)),
+        }
+
+
+def job_bucket(status: str) -> str:
+    return GITLAB_JOB_BUCKET.get(status, "pending")
+
+
+def gitlab_comment(note: Json, mr_url: str) -> Json:
+    author = note.get("author") or {}
+    login = author.get("username") or "ghost"
+    return {
+        "id": str(note["id"]), "url": f"{mr_url}#note_{note['id']}", "body": note.get("body") or "",
+        "author": login, "bot": bool(author.get("bot")) or bot_like(login), "created": note.get("created_at"),
+    }
+
+
+def connect(repo: Repo) -> Forge:
+    return (GitHub if repo.forge == "github" else GitLab)(repo)
+
+
+# --- command line -----------------------------------------------------------
+
+
+def read_body(name: str) -> str:
+    if name == "-":
+        return sys.stdin.read()
+    return Path(name).read_text(encoding="utf-8")
+
+
+def command(args: argparse.Namespace) -> Any:
+    if args.command in ("create", "rate"):
+        repo = repo_of(args.repo, args.forge, args.path)
+        check_slug(repo)
+        forge, number = connect(repo), 0
+    else:
+        forge, number = locate(args.cr, args.repo, args.forge, args.path)
+    if args.command == "view":
+        cr = forge.view(number)
+        if args.since:
+            cr["new_comments"] = new_comments(cr, args.since)
+            cr["cursor"] = newest(cr, args.since)
+        cr["checks"] = checks_summary(forge, number, cr)
+        return cr
+    if args.command == "checks":
+        return checks_summary(forge, number)
+    if args.command == "create":
+        return {"url": forge.create(args.title, read_body(args.body_file), args.base, args.head, args.draft)}
+    if args.command == "comment":
+        return {"url": forge.comment(number, read_body(args.body_file), args.thread)}
+    if args.command == "resolve":
+        forge.resolve(number, args.thread)
+        return {"resolved": args.thread}
+    if args.command == "compare":
+        if args.old or args.new:
+            if not (args.old and args.new):
+                raise UsageError("--old and --new go together")
+            return {"files": forge.compare(args.old, args.new)}
+        return forge.touched(number)
+    return forge.rate()
+
+
+def checks_summary(forge: Forge, number: int, cr: Json | None = None) -> Json:
+    cr = cr or forge.view(number)
+    items = forge.checks(number, cr["head"], fallback=True)
+    required = forge.required_checks(cr["base"])
+    return {
+        "state": rollup(items, required), "required": sorted(required),
+        "checks": sorted(items.values(), key=lambda c: c["name"]),
+    }
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--repo", help="[HOST/]SLUG (default: the push remote of --path)")
+    common.add_argument("--forge", choices=("github", "gitlab"), help="skip detection and use this forge")
+    common.add_argument("--path", default=".", help="checkout to detect the repo from (default: .)")
+    parser = argparse.ArgumentParser(prog="forge.py", description="GitHub and GitLab change requests, one interface.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name, text in (("view", "state, mergeability, checks, threads, comments"), ("checks", "checks and their roll-up")):
+        p = sub.add_parser(name, parents=[common], help=text)
+        p.add_argument("cr", help="PR or MR number or URL")
+        if name == "view":
+            p.add_argument("--since", help="also list comments created after this timestamp")
+    p = sub.add_parser("create", parents=[common], help="open a PR or MR")
+    p.add_argument("--title", required=True)
+    p.add_argument("--body-file", required=True, help="file with the description, or - for stdin")
+    p.add_argument("--base", help="target branch (default: the repo default)")
+    p.add_argument("--head", help="source branch (default: the current branch)")
+    p.add_argument("--draft", action="store_true")
+    p = sub.add_parser("comment", parents=[common], help="comment on a PR or MR, or reply to a thread")
+    p.add_argument("cr")
+    p.add_argument("--body-file", required=True, help="file with the comment, or - for stdin")
+    p.add_argument("--thread", help="thread id from `view`, to reply in it")
+    p = sub.add_parser("resolve", parents=[common], help="resolve a review thread")
+    p.add_argument("cr")
+    p.add_argument("thread", help="thread id from `view`")
+    p = sub.add_parser("compare", parents=[common], help="files that base commits touched since the head")
+    p.add_argument("cr")
+    p.add_argument("--old", help="compare OLD...NEW instead")
+    p.add_argument("--new")
+    sub.add_parser("rate", parents=[common], help="API rate limit left")
+    args = parser.parse_args(argv)
+    try:
+        print(json.dumps(command(args), indent=2))
+    except UsageError as error:
+        print(f"forge: {error}", file=sys.stderr)
+        return 2
+    except ForgeError as error:
+        print(f"forge: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)

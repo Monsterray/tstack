@@ -1,0 +1,5 @@
+[
+  {"id": 7003, "name": "lint", "stage": "test", "status": "failed", "allow_failure": true, "web_url": "https://gitlab.example.com/acme/widgets/-/jobs/7003"},
+  {"id": 7004, "name": "deploy", "stage": "deploy", "status": "manual", "allow_failure": false, "web_url": "https://gitlab.example.com/acme/widgets/-/jobs/7004"},
+  {"id": 7005, "name": "docs", "stage": "deploy", "status": "running", "allow_failure": false, "web_url": "https://gitlab.example.com/acme/widgets/-/jobs/7005"}
+]

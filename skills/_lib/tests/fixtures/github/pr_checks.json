@@ -1,0 +1,7 @@
+[
+  {"name": "build", "bucket": "pass", "link": "https://github.com/acme/widgets/actions/runs/9001/job/1", "description": ""},
+  {"name": "test (3.10)", "bucket": "fail", "link": "https://github.com/acme/widgets/actions/runs/9001/job/2", "description": ""},
+  {"name": "test (3.10)", "bucket": "pass", "link": "https://github.com/acme/widgets/actions/runs/9000/job/2", "description": ""},
+  {"name": "lint", "bucket": "pending", "link": "https://github.com/acme/widgets/actions/runs/9001/job/3", "description": ""},
+  {"name": "CodeRabbit", "bucket": "pass", "link": "https://coderabbit.ai", "description": "Review completed"}
+]

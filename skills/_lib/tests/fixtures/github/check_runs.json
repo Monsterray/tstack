@@ -1,0 +1,8 @@
+{
+  "total_count": 3,
+  "check_runs": [
+    {"id": 1, "name": "build", "status": "completed", "conclusion": "success", "html_url": "https://github.com/acme/widgets/runs/1", "output": {"title": "Build passed", "summary": null}},
+    {"id": 2, "name": "test (3.10)", "status": "completed", "conclusion": "failure", "html_url": "https://github.com/acme/widgets/runs/2", "output": {"title": "2 tests failed", "summary": null}},
+    {"id": 3, "name": "lint", "status": "in_progress", "conclusion": null, "html_url": "https://github.com/acme/widgets/runs/3", "output": {"title": null, "summary": null}}
+  ]
+}

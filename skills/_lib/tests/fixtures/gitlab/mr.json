@@ -1,0 +1,21 @@
+{
+  "id": 8801,
+  "iid": 42,
+  "project_id": 77,
+  "title": "Add widget cache",
+  "state": "opened",
+  "draft": false,
+  "source_branch": "widget-cache",
+  "target_branch": "main",
+  "sha": "9f3c2a71b0d84e5f6a7b8c9d0e1f2a3b4c5d6e7f",
+  "author": {"id": 5, "username": "alice", "name": "Alice Example", "state": "active"},
+  "web_url": "https://gitlab.example.com/acme/widgets/-/merge_requests/42",
+  "merge_status": "cannot_be_merged_recheck",
+  "detailed_merge_status": "need_rebase",
+  "has_conflicts": false,
+  "diff_refs": {
+    "base_sha": "4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7",
+    "head_sha": "9f3c2a71b0d84e5f6a7b8c9d0e1f2a3b4c5d6e7f",
+    "start_sha": "5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8"
+  }
+}

@@ -1,0 +1,4 @@
+[
+  {"id": 3002, "iid": 12, "project_id": 77, "status": "failed", "source": "merge_request_event", "sha": "9f3c2a71b0d84e5f6a7b8c9d0e1f2a3b4c5d6e7f", "ref": "refs/merge-requests/42/head", "web_url": "https://gitlab.example.com/acme/widgets/-/pipelines/3002"},
+  {"id": 3001, "iid": 11, "project_id": 77, "status": "success", "source": "merge_request_event", "sha": "0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e", "ref": "refs/merge-requests/42/head", "web_url": "https://gitlab.example.com/acme/widgets/-/pipelines/3001"}
+]

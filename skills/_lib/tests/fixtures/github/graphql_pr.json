@@ -1,0 +1,109 @@
+{
+  "data": {
+    "viewer": {"login": "octo-dev"},
+    "repository": {
+      "pullRequest": {
+        "url": "https://github.com/acme/widgets/pull/42",
+        "title": "Add widget cache",
+        "state": "OPEN",
+        "headRefOid": "9f3c2a71b0d84e5f6a7b8c9d0e1f2a3b4c5d6e7f",
+        "baseRefName": "main",
+        "mergeStateStatus": "BEHIND",
+        "author": {"login": "alice"},
+        "baseRef": {"target": {"oid": "5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8"}},
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_kwDOAbCdEf8AAAABc1",
+              "url": "https://github.com/acme/widgets/pull/42#issuecomment-1001",
+              "body": "Can you add a test for the empty cache?",
+              "createdAt": "2026-01-10T09:15:00Z",
+              "author": {"login": "bob", "__typename": "User"}
+            },
+            {
+              "id": "IC_kwDOAbCdEf8AAAABc2",
+              "url": "https://github.com/acme/widgets/pull/42#issuecomment-1002",
+              "body": "<!-- greptile_comment -->\n<h3>Greptile Summary</h3>\n\nAdds a cache.\n\n**Confidence score: 4/5**\n\nLast reviewed commit: 9f3c2a7",
+              "createdAt": "2026-01-10T09:20:00Z",
+              "author": {"login": "greptile-apps", "__typename": "Bot"}
+            },
+            {
+              "id": "IC_kwDOAbCdEf8AAAABc3",
+              "url": "https://github.com/acme/widgets/pull/42#issuecomment-1003",
+              "body": "Deployed to preview.",
+              "createdAt": "2026-01-10T09:22:00Z",
+              "author": {"login": "vercel", "__typename": "Bot"}
+            }
+          ]
+        },
+        "reviews": {
+          "nodes": [
+            {
+              "id": "PRR_kwDOAbCdEf8AAAABr1",
+              "url": "https://github.com/acme/widgets/pull/42#pullrequestreview-2001",
+              "state": "CHANGES_REQUESTED",
+              "body": "The cache never expires.",
+              "createdAt": "2026-01-10T09:30:00Z",
+              "commit": {"oid": "9f3c2a71b0d84e5f6a7b8c9d0e1f2a3b4c5d6e7f"},
+              "author": {"login": "bob", "__typename": "User"}
+            },
+            {
+              "id": "PRR_kwDOAbCdEf8AAAABr2",
+              "url": "https://github.com/acme/widgets/pull/42#pullrequestreview-2002",
+              "state": "COMMENTED",
+              "body": "",
+              "createdAt": "2026-01-10T09:31:00Z",
+              "commit": {"oid": "9f3c2a71b0d84e5f6a7b8c9d0e1f2a3b4c5d6e7f"},
+              "author": {"login": "greptile-apps", "__typename": "Bot"}
+            }
+          ]
+        },
+        "reviewThreads": {
+          "nodes": [
+            {
+              "id": "PRRT_kwDOAbCdEf8AAAABt1",
+              "isResolved": false,
+              "path": "src/cache.py",
+              "line": 27,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDOAbCdEf8AAAABq1",
+                    "url": "https://github.com/acme/widgets/pull/42#discussion_r3001",
+                    "body": "This key ignores the locale.",
+                    "createdAt": "2026-01-10T09:32:00Z",
+                    "author": {"login": "bob", "__typename": "User"}
+                  },
+                  {
+                    "id": "PRRC_kwDOAbCdEf8AAAABq2",
+                    "url": "https://github.com/acme/widgets/pull/42#discussion_r3002",
+                    "body": "Good catch, fixing.",
+                    "createdAt": "2026-01-10T09:40:00Z",
+                    "author": {"login": "alice", "__typename": "User"}
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_kwDOAbCdEf8AAAABt2",
+              "isResolved": true,
+              "path": "README.md",
+              "line": null,
+              "comments": {
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDOAbCdEf8AAAABq3",
+                    "url": "https://github.com/acme/widgets/pull/42#discussion_r3003",
+                    "body": "Typo.",
+                    "createdAt": "2026-01-10T09:33:00Z",
+                    "author": {"login": "bob", "__typename": "User"}
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

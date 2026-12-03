@@ -1,0 +1,10 @@
+{
+  "status": "ahead",
+  "ahead_by": 2,
+  "behind_by": 3,
+  "total_commits": 2,
+  "files": [
+    {"sha": "a1", "filename": "src/cache.py", "status": "modified", "additions": 4, "deletions": 1, "changes": 5},
+    {"sha": "b2", "filename": "docs/usage.md", "status": "added", "additions": 20, "deletions": 0, "changes": 20}
+  ]
+}
