@@ -359,6 +359,13 @@ class RepoOfTests(CleanEnv):
             make_checkout(root, origin="https://github.example.org/acme/widgets.git")
             self.assertEqual(forge.repo_of("acme/widgets", path=root), forge.Repo("github", "github.com", "acme/widgets"))
 
+    def test_forced_gitlab_in_a_github_checkout_means_gitlab_com(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            make_checkout(root, origin="https://github.com/acme/widgets.git")
+            self.assertEqual(
+                forge.repo_of("g/p", forced="gitlab", path=root), forge.Repo("gitlab", "gitlab.com", "g/p")
+            )
+
     def test_a_bare_repo_follows_gh_host(self) -> None:
         with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"GH_HOST": "GHE.example.com"}):
             make_checkout(root, origin="https://github.com/acme/widgets.git")
@@ -941,6 +948,12 @@ class Utf8Tests(unittest.TestCase):
         proc = self.child(code, self.TEXT.encode("utf-8"))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.decode("utf-8"), self.TEXT)
+
+    def test_read_body_turns_crlf_from_stdin_into_lf(self) -> None:
+        code = "import sys, forge; sys.stdout.buffer.write(forge.read_body('-').encode('utf-8'))"
+        proc = self.child(code, b"line one\r\nline two\r\n")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout, b"line one\nline two\n")
 
     def test_use_utf8_lets_a_pipe_carry_any_character(self) -> None:
         code = f"import forge; forge.use_utf8(); print({self.TEXT!a})"

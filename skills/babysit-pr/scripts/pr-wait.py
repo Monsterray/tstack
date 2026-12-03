@@ -75,7 +75,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_lib"))
 try:
     import forge as forge_lib  # noqa: E402
 except ImportError:
-    print("pr-wait: cannot import forge.py. Install skills/_lib next to the skill folders.", file=sys.stderr)
+    # Fatal messages go to stdout, like fail(), so a monitor shows why it stopped.
+    print("pr-wait: cannot import forge.py. Install skills/_lib next to the skill folders.", flush=True)
     sys.exit(2)
 
 GATING_BOTS = ("greptile", "macroscope")
@@ -194,6 +195,33 @@ def try_lock(fd: int) -> bool:
     return True
 
 
+def pid_alive(pid: int) -> bool:
+    """Whether a process with this pid exists. os.kill(pid, 0) on Windows would
+    terminate it, so Windows asks the process handle."""
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel = ctypes.windll.kernel32
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(kernel.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code))) and code.value == 259
+        finally:
+            kernel.CloseHandle(ctypes.c_void_p(handle))
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def lock(path: Path, label: str) -> Any:
     """Hold a per-PR lock for the life of the process. The OS drops the lock when
     the holder exits or dies, so a held lock always means a live holder, and a
@@ -212,10 +240,12 @@ def lock(path: Path, label: str) -> Any:
     handle.seek(0)
     text = handle.read().strip()
     handle.close()
-    pid = text if text.isdigit() else "unknown"
-    stop = f"taskkill /PID {pid}" if sys.platform == "win32" else f"kill {pid}"
+    if not (text.isdigit() and pid_alive(int(text))):
+        # The holder has not written its pid yet, and the file names a dead one.
+        fail(f"another pr-wait for {label} is starting, so this watcher exits. Retry in a few seconds.")
+    stop = f"taskkill /PID {text}" if sys.platform == "win32" else f"kill {text}"
     fail(
-        f"pid {pid} already watches {label}, so this watcher exits to avoid "
+        f"pid {text} already watches {label}, so this watcher exits to avoid "
         f"duplicate events. If no events reach you from it, run `{stop}` and start again."
     )
 

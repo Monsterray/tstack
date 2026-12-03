@@ -5,6 +5,8 @@ Fork of [t3dotgg/tstack](https://github.com/t3dotgg/tstack) at `11e37a7`
 Deviations: `merge_state` stays in GitHub's words (`CLEAN`, `BEHIND`, `DIRTY`,
 `BLOCKED`) with a separate `mergeability`; GitLab has no required checks, so all
 jobs count; with no `--repo`, GitLab resolves the repo from the push remote.
+Known gap: a bare `-R owner/name` is always sent as github.com (or `$GH_HOST`); a user
+logged in only to a GitHub Enterprise host must set `GH_HOST` or pass `HOST/OWNER/NAME`.
 
 ## Phases
 

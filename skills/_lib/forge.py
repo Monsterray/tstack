@@ -50,6 +50,7 @@ GitLab they are the jobs of the head pipeline.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
@@ -359,12 +360,22 @@ def gh_repo(path: str | Path, env: Mapping[str, str]) -> Repo:
     return Repo("github", host_of_url(data["url"]), data["nameWithOwner"])
 
 
+def detected_forge_is(host: str, kind: str) -> bool:
+    """Whether the checkout's own host is `kind` when nothing is forced. A host
+    that cannot be told apart counts as a match, so a self-hosted GitLab stays."""
+    try:
+        return forge_of(host) == kind
+    except ForgeError:
+        return True
+
+
 def repo_of(repo: str | None, forced: str | None = None, path: str | Path = ".", env: Mapping[str, str] | None = None) -> Repo:
     """The repo that a command acts on. See the top of this file.
 
     With `repo` (SLUG or HOST/SLUG) the checkout does not matter, except that a
-    bare SLUG in a GitLab checkout (or with forced == "gitlab") takes the
-    checkout's host. Without it: GitHub asks gh, GitLab uses the push remote."""
+    bare SLUG in a GitLab checkout takes the checkout's host. With forced ==
+    "gitlab" in a checkout of another forge, a bare SLUG is on gitlab.com, not on
+    the checkout's host. Without it: GitHub asks gh, GitLab uses the push remote."""
     env = os.environ if env is None else env
     try:
         here: Repo | None = detect(path, forced)
@@ -376,7 +387,7 @@ def repo_of(repo: str | None, forced: str | None = None, path: str | Path = ".",
         if len(parts) > 2 and "." in parts[0]:  # HOST/SLUG, as gh and glab write it
             host, repo = parts[0].lower(), "/".join(parts[1:])
             return Repo(forced or forge_of(host), host, repo)
-        if here and here.forge == "gitlab":
+        if here and here.forge == "gitlab" and (forced is None or detected_forge_is(here.host, "gitlab")):
             return Repo("gitlab", here.host, repo)
         if forced == "gitlab":
             return Repo("gitlab", "gitlab.com", repo)
@@ -861,7 +872,10 @@ def read_body(name: str) -> str:
     bytes because Windows would decode a pipe with the console code page."""
     if name == "-":
         stream = getattr(sys.stdin, "buffer", None)
-        return stream.read().decode("utf-8", errors="replace") if stream else sys.stdin.read()
+        if stream is None:
+            return sys.stdin.read()
+        # Universal newlines: a CRLF body piped from PowerShell becomes LF.
+        return io.TextIOWrapper(stream, encoding="utf-8", errors="replace").read()
     return Path(name).read_text(encoding="utf-8")
 
 

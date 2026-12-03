@@ -219,7 +219,9 @@ class LockTests(unittest.TestCase):
                 for _ in range(2):
                     code, out = self.call_lock(path)
                     self.assertEqual(code, 2)
-                    self.assertIn("already watches acme/widgets#7", out)
+                    self.assertIn("another pr-wait for acme/widgets#7 is starting", out)
+                    self.assertNotIn("taskkill", out)
+                    self.assertNotIn("`kill", out)
                 self.assertTrue(path.exists())
             finally:
                 holder.stdin.close()
@@ -245,7 +247,21 @@ class LockTests(unittest.TestCase):
             with mock.patch.object(pr_wait, "try_lock", return_value=False):
                 code, out = self.call_lock(path)
             self.assertEqual(code, 2)
-            self.assertIn("pid unknown already watches", out)
+            self.assertIn("is starting", out)
+            self.assertNotIn("pid ", out)
+
+    def test_a_dead_pid_gets_no_kill_hint(self) -> None:
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
+            path = Path(root) / "x.lock"
+            path.write_text(str(dead.pid), encoding="utf-8")
+            with mock.patch.object(pr_wait, "try_lock", return_value=False):
+                code, out = self.call_lock(path)
+        self.assertEqual(code, 2)
+        self.assertIn("Retry", out)
+        self.assertNotIn(str(dead.pid), out)
+        self.assertFalse(pr_wait.pid_alive(dead.pid))
 
 
 class PipeTests(unittest.TestCase):
@@ -287,9 +303,9 @@ class ShimTests(unittest.TestCase):
             (copy / "pr-wait.py").write_bytes((SCRIPTS / "pr-wait.py").read_bytes())
             proc = subprocess.run([sys.executable, str(copy / "pr-wait.py"), "1"], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 2)
-        self.assertEqual(proc.stdout, "")
-        self.assertEqual(len(proc.stderr.strip().splitlines()), 1)
-        self.assertIn("skills/_lib", proc.stderr)
+        self.assertEqual(proc.stderr, "")
+        self.assertEqual(len(proc.stdout.strip().splitlines()), 1)
+        self.assertIn("skills/_lib", proc.stdout)
 
     def test_help_names_the_forge_flag(self) -> None:
         proc = subprocess.run([sys.executable, str(SCRIPTS / "pr-wait.py"), "--help"], capture_output=True, text=True)
